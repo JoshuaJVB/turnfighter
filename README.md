@@ -20,7 +20,7 @@ From Scramble's game data (UnityPy + generated type trees, see claude/scramble_r
 - roll rate 89.7 °/s (Spitfire `MaxRollRateVsSpeed` peak)
 - colours from `StreamingAssets/Config/Palette*.txt` and `FlightPathConfig.txt`
 
-Placeholders with no source (tune in `sim.js` `SHIP` / `GUN`): main 30 m/s², retro 100% of main (30), RCS 75% of main (22.5) — ratios set by the user 2026-11-28 (earlier 80% / 55%), `measure_momentum.mjs` prints what one turn of each buys; pitch 45 °/s, yaw 30 °/s,
+Placeholders with no source (tune in `sim.js` `SHIP` / `GUN`): main 30 m/s², retro 100% of main (30), RCS 75% of main (22.5) — ratios set by the user 2026-11-28 (earlier 80% / 55%), `measure_momentum.mjs` prints what one turn of each buys; pitch 90 °/s, yaw 90 °/s (user 2026-11-28, was 45 / 30; matches roll),
 3 HP, hit sphere 12 m, guns 1000 m/s at 8 rounds/s.
 
 ## Stick (copy of Scramble's default "Cross of Control")

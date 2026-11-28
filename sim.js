@@ -18,8 +18,8 @@ export const SHIP = {
   A_MAIN: 30,       // m/s^2 main engine, full throttle
   RETRO_RATIO: 1.0, // retro as a share of main: equal to main (user 2026-11-28; was 0.8, originally 10 m/s^2)
   RCS_RATIO: 0.75,  // lateral / vertical RCS as a share of main (user 2026-11-28; was 0.55, originally 6 m/s^2)
-  PITCH_RATE_DEG: 45,
-  YAW_RATE_DEG: 30,
+  PITCH_RATE_DEG: 90, // user 2026-11-28: rotating about its own axes should be nimble; matches roll (was 45)
+  YAW_RATE_DEG: 90,   // same (was 30)
   ROLL_RATE_DEG: SCRAMBLE.ROLL_RATE_DEG,
   RADIUS: 7,        // body size, m
   HIT_RADIUS: 12,   // hit sphere, m (a little generous for the PoC)
