@@ -590,15 +590,20 @@ const CROSS = { SCALE: 0.27, X_TRAVEL: 215, Y_TRAVEL: 220, GAIN: 2, GAIN_GHOST: 
 const KEY_RATE = 0.6;   // stick / pedal units per second while a key is held (full deflection in ~1.7 s)
 const KEY_TAP = 0.01;   // one tap
 
-function buildCross(el) {
+// One cross control. The stick uses roll (x) / pitch (y, drag DOWN = + = nose up, marker below centre);
+// the RCS cross uses strafe (x) / vert (y, drag UP = + = move up, marker above centre). Same art and feel.
+function buildCross(el, cfg = {}) {
+  const { xKey = 'roll', yKey = 'pitch', yDown = true, scale = CROSS.SCALE,
+    caps = ['PUSH · NOSE DOWN', 'PULL · NOSE UP', 'ROLL L', 'ROLL R'] } = cfg;
+  const ys = yDown ? 1 : -1; // + value drawn below centre (stick) or above it (RCS)
   el.innerHTML = `
-    <div class="xin" style="transform:translate(-50%,-50%) scale(${CROSS.SCALE})">
+    <div class="xin" style="transform:translate(-50%,-50%) scale(${scale})">
       <img class="trk" src="ui/Ccross_background.png" style="width:${330 * 1.5}px;height:${380 * 1.5}px;left:${-330 * 1.5 / 2}px;top:${-380 * 1.5 / 2 - 1}px">
       <div class="sec x"></div><div class="sec y"></div>
       <div class="mk2 dot"></div><div class="mk2 ring"></div>
     </div>
-    <div class="cap" style="top:3px;left:50%;transform:translateX(-50%)">PUSH · NOSE DOWN</div><div class="cap" style="bottom:3px;left:50%;transform:translateX(-50%)">PULL · NOSE UP</div>
-    <div class="cap" style="left:4px;top:50%;transform:translateY(-160%)">ROLL L</div><div class="cap" style="right:4px;top:50%;transform:translateY(-160%)">ROLL R</div>`;
+    <div class="cap" style="top:3px;left:50%;transform:translateX(-50%)">${caps[0]}</div><div class="cap" style="bottom:3px;left:50%;transform:translateX(-50%)">${caps[1]}</div>
+    <div class="cap" style="left:4px;top:50%;transform:translateY(-160%)">${caps[2]}</div><div class="cap" style="right:4px;top:50%;transform:translateY(-160%)">${caps[3]}</div>`;
   const dot = el.querySelector('.mk2.dot'), ring = el.querySelector('.mk2.ring');
   const secX = el.querySelector('.sec.x'), secY = el.querySelector('.sec.y');
   let drag = null;
@@ -610,18 +615,18 @@ function buildCross(el) {
     if (!drag) return;
     const gain = cam.focus === 'ghost' ? CROSS.GAIN_GHOST : CROSS.GAIN;
     const dx = (e.clientX - drag.x) / (innerWidth / 2) * gain;
-    const dy = (e.clientY - drag.y) / (innerHeight / 2) * gain; // drag DOWN (pull) = nose up
+    const dy = (e.clientY - drag.y) / (innerHeight / 2) * gain * ys;
     drag = { x: e.clientX, y: e.clientY };
-    cmd.roll = clamp(cmd.roll + dx, -1, 1); cmd.pitch = clamp(cmd.pitch + dy, -1, 1);
+    cmd[xKey] = clamp(cmd[xKey] + dx, -1, 1); cmd[yKey] = clamp(cmd[yKey] + dy, -1, 1);
     onCmdChanged();
   });
   el.addEventListener('pointerup', (e) => { drag = null; if (!el.matches(':hover')) hi(false); });
-  el.addEventListener('dblclick', () => { cmd.roll = 0; cmd.pitch = 0; onCmdChanged(); });
+  el.addEventListener('dblclick', () => { cmd[xKey] = 0; cmd[yKey] = 0; onCmdChanged(); });
   listeners.push(() => {
-    dot.style.left = `${cmd.roll * CROSS.X_TRAVEL}px`;
-    ring.style.top = `${cmd.pitch * CROSS.Y_TRAVEL}px`;        // marker below centre = nose up (Scramble: CLIMB at the bottom)
-    secX.style.left = `${(lastCmds?.[sel]?.roll ?? 0) * CROSS.X_TRAVEL}px`;
-    secY.style.top = `${(lastCmds?.[sel]?.pitch ?? 0) * CROSS.Y_TRAVEL}px`;
+    dot.style.left = `${cmd[xKey] * CROSS.X_TRAVEL}px`;
+    ring.style.top = `${cmd[yKey] * CROSS.Y_TRAVEL * ys}px`;
+    secX.style.left = `${(lastCmds?.[sel]?.[xKey] ?? 0) * CROSS.X_TRAVEL}px`;
+    secY.style.top = `${(lastCmds?.[sel]?.[yKey] ?? 0) * CROSS.Y_TRAVEL * ys}px`;
   });
 }
 function buildPedals(el) {
@@ -654,9 +659,9 @@ function buildPedals(el) {
 }
 buildVThrottle(document.getElementById('thrMain'), 'main', { min: 0, max: 1 });
 buildVThrottle(document.getElementById('thrRetro'), 'retro', { min: 0, max: 1 });
-buildVThrottle(document.getElementById('thrVert'), 'vert', { min: -1, max: 1, centered: true });
-buildHThrottle(document.getElementById('thrStrafe'), 'strafe');
 buildCross(document.getElementById('cross'));
+// RCS: same cross, smaller; drag up = move up, sideways = strafe (replaces the two RCS sliders, user 2026-11-28)
+buildCross(document.getElementById('rcsCross'), { xKey: 'strafe', yKey: 'vert', yDown: false, scale: 0.18, caps: ['UP', 'DOWN', 'LEFT', 'RIGHT'] });
 buildPedals(document.getElementById('pedals'));
 const pct = (x) => `${Math.round(x * 100)}%`;
 const sgn = (x) => (x > 0 ? '+' : '') + Math.round(x * 100);
@@ -665,8 +670,7 @@ function syncControls(actual) {
   listeners.forEach((f) => f(actual));
   document.getElementById('vMain').textContent = pct(cmd.main);
   document.getElementById('vRetro').textContent = pct(cmd.retro);
-  document.getElementById('vVert').textContent = sgn(cmd.vert);
-  document.getElementById('vStrafe').textContent = sgn(cmd.strafe);
+  document.getElementById('vRcs').textContent = `up ${sgn(cmd.vert)}   right ${sgn(cmd.strafe)}`;
   document.getElementById('vStick').textContent = `pitch ${sgn(cmd.pitch)}   roll ${sgn(cmd.roll)}`;
   document.getElementById('vYaw').textContent = sgn(cmd.yaw);
   const bg = document.getElementById('btnGuns'); bg.textContent = cmd.fire ? 'GUNS: FIRE' : 'GUNS: HOLD'; bg.classList.toggle('on', cmd.fire);

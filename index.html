@@ -69,6 +69,7 @@
   /* stick pad */
   /* stick: Scramble "Cross of Control" */
   .cross { position:relative; width:190px; height:190px; cursor:grab; touch-action:none; overflow:hidden; background:radial-gradient(circle,#101924 0,#05080c 70%); border:1px solid #34445a; border-radius:6px; }
+  .cross.small { width:130px; height:130px; }
   .cross .cap { position:absolute; font-size:9px; color:#5d6f85; letter-spacing:1px; pointer-events:none; white-space:nowrap; }
   .cross:active { cursor:grabbing; }
   .cross .xin { position:absolute; left:50%; top:50%; width:0; height:0; }
@@ -135,10 +136,9 @@
   <div class="ctl"><div class="lbl">Main</div><div class="throttle main" id="thrMain"></div><div class="val" id="vMain"></div></div>
   <div class="ctl"><div class="lbl">Retro</div><div class="throttle retro" id="thrRetro"></div><div class="val" id="vRetro"></div></div>
   <div class="sep"></div>
-  <div class="ctl"><div class="lbl">RCS vertical</div><div class="throttle centered" id="thrVert"></div><div class="val" id="vVert"></div></div>
-  <div class="ctl" style="justify-content:center"><div class="lbl">RCS strafe</div><div class="hthrottle" id="thrStrafe"></div><div class="val" id="vStrafe"></div></div>
+  <div class="ctl"><div class="lbl">RCS — up / strafe</div><div class="cross small" id="rcsCross"></div><div class="val" id="vRcs"></div></div>
   <div class="sep"></div>
-  <div class="ctl"><div class="lbl">Stick — press and drag (pull back = nose up)</div><div class="cross" id="cross"></div><div class="val" id="vStick"></div></div>
+  <div class="ctl"><div class="lbl">Stick — pitch / roll (pull back = nose up)</div><div class="cross" id="cross"></div><div class="val" id="vStick"></div></div>
   <div class="ctl"><div class="lbl">Pedals — yaw</div><div class="pedals" id="pedals"></div><div class="val" id="vYaw"></div></div>
   <div class="sep"></div>
   <div class="btns">
