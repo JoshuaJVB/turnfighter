@@ -14,19 +14,45 @@ const LEN = { gun: 16, pellets: 7, flak: 9 };      // streak length in metres
 const WID = { gun: 1.1, pellets: 0.8, flak: 2.6 }; // streak width in metres
 const MAX = 900;
 
+// Gun-round styles (flak is unaffected): 'dot' = the original 3 px points, 'streak' = NFC ray streaks,
+// 'head' = a small bright slug with a short faint tail. Pick with fx.setGunStyle() or ?guns=dot|streak|head.
+export const GUN_STYLES = ['dot', 'streak', 'head'];
 export function createFx(scene, camera) {
+  let gunStyle = 'streak';
+  // style 'dot': screen-space points, as before the effects pass
+  const mkPts = (color) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX * 3), 3)); g.setDrawRange(0, 0);
+    const p = new THREE.Points(g, new THREE.PointsMaterial({ color, size: 3, sizeAttenuation: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); p.frustumCulled = false; scene.add(p); return p; };
+  const dots = { a: mkPts(0xbfe0ff), b: mkPts(0xffb0a0) };
   // ---- streak tracers: one instanced camera-facing quad per round, stretched along its velocity ----
   const quad = new THREE.PlaneGeometry(1, 1); // local X = along the round's flight, Y = across
   const mk = (map, color) => {
     const m = add(color); m.map = map;
     const im = new THREE.InstancedMesh(quad, m, MAX); im.frustumCulled = false; im.count = 0; scene.add(im); return im;
   };
-  const tracers = { a: mk(TEX.ray, COLORS.a), b: mk(TEX.ray, COLORS.b), flak: mk(TEX.capsule, COLORS.flak) };
+  const tracers = { a: mk(TEX.ray, COLORS.a), b: mk(TEX.ray, COLORS.b), flak: mk(TEX.capsule, COLORS.flak), ha: mk(TEX.capsule, 0xe6f4ff), hb: mk(TEX.capsule, 0xffd2a8) };
   const M = new THREE.Matrix4(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), P = new THREE.Vector3(), toCam = new THREE.Vector3();
+  function quadAt(key, n, b, L, W) {
+    X.set(b.vel?.[0] ?? 0, b.vel?.[1] ?? 0, b.vel?.[2] ?? -1).normalize();
+    P.set(b.pos[0], b.pos[1], b.pos[2]).addScaledVector(X, -L / 2);
+    toCam.copy(camera.position).sub(P).normalize();
+    Y.crossVectors(X, toCam); if (Y.lengthSq() < 1e-6) Y.set(0, 1, 0); Y.normalize();
+    Z.crossVectors(X, Y);
+    M.makeBasis(X.multiplyScalar(L), Y.multiplyScalar(W), Z); M.setPosition(P);
+    tracers[key].setMatrixAt(n[key]++, M);
+  }
   function setBullets(list) {
-    const n = { a: 0, b: 0, flak: 0 };
+    const n = { a: 0, b: 0, flak: 0, ha: 0, hb: 0 }, nd = { a: 0, b: 0 };
     for (const b of list) {
-      const key = b.kind === 'flak' ? 'flak' : b.team === 'a' ? 'a' : 'b';
+      const team = b.team === 'a' ? 'a' : 'b';
+      if (b.kind !== 'flak' && gunStyle === 'dot') { if (nd[team] < MAX) dots[team].geometry.attributes.position.array.set(b.pos, 3 * nd[team]++); continue; }
+      if (b.kind !== 'flak' && gunStyle === 'head') {
+        if (n[team] >= MAX) continue;
+        const pel = b.weapon === 'shotgun';
+        quadAt(team, n, b, pel ? 4 : 9, pel ? 0.35 : 0.45);          // faint thin tail
+        quadAt('h' + team, n, { pos: b.pos, vel: b.vel }, pel ? 1.6 : 2.4, pel ? 0.8 : 1.0); // bright slug at the head
+        continue;
+      }
+      const key = b.kind === 'flak' ? 'flak' : team;
       const im = tracers[key]; if (n[key] >= MAX) continue;
       const kind = b.kind === 'flak' ? 'flak' : b.weapon === 'shotgun' ? 'pellets' : 'gun';
       const L = LEN[kind], W = WID[kind];
@@ -39,6 +65,9 @@ export function createFx(scene, camera) {
       im.setMatrixAt(n[key]++, M);
     }
     for (const k of Object.keys(tracers)) { tracers[k].count = n[k]; tracers[k].instanceMatrix.needsUpdate = true; }
+    for (const k of ['a', 'b']) { dots[k].geometry.setDrawRange(0, nd[k]); dots[k].geometry.attributes.position.needsUpdate = true; }
+    // the faint tail in 'head' style: dim the a / b streak material; full strength in 'streak' style
+    tracers.a.material.opacity = tracers.b.material.opacity = gunStyle === 'head' ? 0.35 : 1;
   }
 
   // ---- one-off effects: flak bursts and hit sparks ----
@@ -97,5 +126,5 @@ export function createFx(scene, camera) {
       if (u >= 1) { scene.remove(e.sp); e.sp.material.dispose(); e.t.dispose(); live.splice(i, 1); }
     }
   }
-  return { setBullets, spawn, update, get liveCount() { return live.length; } };
+  return { setBullets, spawn, update, get liveCount() { return live.length; }, setGunStyle: (st) => { if (GUN_STYLES.includes(st)) gunStyle = st; }, get gunStyle() { return gunStyle; } };
 }

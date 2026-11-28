@@ -319,6 +319,7 @@ function clearViews() {
 
 // bullets, flak bursts, hit sparks: NFC-style effects (fx.js)
 const fx = createFx(scene, camera);
+if (new URLSearchParams(location.search).get('guns')) fx.setGunStyle(new URLSearchParams(location.search).get('guns'));
 function setBullets(list) { fx.setBullets(list); }
 function spawnFlash(p, ev) { fx.spawn(ev ?? { type: 'hit', pos: p }); }
 
