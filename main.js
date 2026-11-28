@@ -637,8 +637,8 @@ function buildPedals(el) {
     pedal.addEventListener('pointerdown', (e) => { drag = true; pedal.setPointerCapture(e.pointerId); y0 = e.clientY; yaw0 = cmd.yaw; });
     pedal.addEventListener('pointermove', (e) => {
       if (!drag) return;
-      let y = clamp(yaw0 + sign * (e.clientY - y0) / 70, -1, 1); // push a pedal DOWN to yaw that way
-      if (Math.abs(y) < 0.05) y = 0; cmd.yaw = Math.round(y * 100) / 100; onCmdChanged();
+      // push a pedal DOWN to yaw that way. Continuous like the stick: no dead zone, no rounding (double-click zeroes)
+      cmd.yaw = clamp(yaw0 + sign * (e.clientY - y0) / 70, -1, 1); onCmdChanged();
     });
     pedal.addEventListener('pointerup', () => (drag = false));
   }
@@ -646,8 +646,9 @@ function buildPedals(el) {
   el.addEventListener('wheel', (e) => { e.preventDefault(); cmd.yaw = clamp(Math.round((cmd.yaw + Math.sign(e.deltaY) * 0.05) * 100) / 100, -1, 1); onCmdChanged(); }, { passive: false });
   listeners.push((actual) => {
     const mid = 36;
-    platL.style.bottom = `${mid + cmd.yaw * TRAVEL}px`;   // yaw<0 -> left pedal pushed down
-    platR.style.bottom = `${mid - cmd.yaw * TRAVEL}px`;
+    // transform (not `bottom`) so the plates move with sub-pixel precision instead of jumping a pixel per ~3%
+    platL.style.bottom = `${mid}px`; platL.style.transform = `translateY(${-cmd.yaw * TRAVEL}px)`;   // yaw<0 -> left pedal pushed down
+    platR.style.bottom = `${mid}px`; platR.style.transform = `translateY(${cmd.yaw * TRAVEL}px)`;
     cmdDot.style.left = `${(cmd.yaw + 1) / 2 * 100}%`; actDot.style.left = `${(actual.yaw + 1) / 2 * 100}%`;
   });
 }
