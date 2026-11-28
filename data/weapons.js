@@ -9,14 +9,16 @@ export const WEAPONS = {
     life: 1.6,     // s  (1.6 km reach)
     damage: 1,     // per hit. Fighters have 3 HP for now, so 3 hits kill, as before.
   },
-  // Shotgun: one trigger pull throws a cone of pellets. Short reach, brutal up close. Placeholder numbers.
+  // Shotgun: one trigger pull throws a cone of pellets. Pellets keep flying (nothing stops them in space);
+  // the spread is what makes it close range: the cone is ~26 m across at 250 m (two hit spheres) but ~84 m at 800 m,
+  // where maybe one pellet in 12 lands. `life` only keeps stray pellets from piling up. Placeholder numbers.
   shotgun: {
     kind: 'pellets',
     pellets: 12,
-    cone: 3,       // half-angle, degrees: ~52 m wide at 500 m
+    cone: 3,       // half-angle, degrees
     speed: 900,
     rate: 1.5,     // shots/s
-    life: 0.65,    // s (~585 m reach)
+    life: 4,       // s (3.6 km: beyond the 1.5 km arena radius, so effectively forever)
     damage: 0.35,  // per pellet: 12 pellets = 4.2, a fighter's whole 3 HP if most connect
   },
   // Flak: a fused shell. Bursts when an enemy comes inside `fuse`, or at the end of its life;

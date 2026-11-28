@@ -5,3 +5,4 @@ determinism: two runs identical = true; events 0
 ghost vs real for a turret ship that fired: gap 0 m, bursts 0
 turret vs slow target in arc: 5 bursts, 3.56 damage done over 3 turns (target hp 0.00); first burst at 3.9 s; turret now az -5.1 el 12.2
 determinism with hits: identical = true; pellet hits 9, damage 3.15, target hp 0.00
+shotgun pellets hitting per pull (of 12), spread only: 100 m: 12.00 | 250 m: 10.74 | 400 m: 3.68 | 600 m: 1.72 | 800 m: 0.98 | 1200 m: 0.39

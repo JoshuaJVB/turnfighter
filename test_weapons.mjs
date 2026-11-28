@@ -72,3 +72,25 @@ console.log('flak damage at 0 / 15 / 30 / 45 / 60 / 75 m from the burst: ' + [0,
   const dmg = r1.events.reduce((a, e) => a + (e.damage ?? 0), 0);
   console.log(`determinism with hits: identical = ${JSON.stringify(r1.hist) === JSON.stringify(r2.hist) && JSON.stringify(r1.events) === JSON.stringify(r2.events)}; pellet hits ${r1.events.length}, damage ${f(dmg)}, target hp ${f(r1.world.ships[1].hp)}`);
 }
+// 6. Shotgun falloff from spread alone: average pellets (of 12) hitting a still fighter dead ahead, 40 pulls each range
+{
+  const out = [];
+  for (const d of [100, 250, 400, 600, 800, 1200]) {
+    let hits = 0;
+    for (let k = 0; k < 40; k++) {
+      const sg = mk('sg' + k, 'a', 'testShotgun', [0, 0, 0], [0, 0, -1], [0, 0, 0]);
+      const v = mk('v', 'b', 'fighter', [0, 0, -d], [0, 0, -1], [0, 0, 0]);
+      v.hp = 1e9; // don't let it die mid-test
+      // one pull: fire on frame 1 only, then let the pellets fly 3 s
+      let w = { ships: [sg, v], bullets: [] };
+      let r = S.resolveTurn(w, { [sg.id]: { ...S.neutralControls(), fire: true } });
+      hits += r.events.filter((e) => e.type === 'hit').length;
+      const firstPull = r.events.length; // pellets from later pulls in that same turn also counted; normalise below
+      const pulls = r.world.ships[0].sc;
+      w = r.world; r = S.resolveTurn(w, {}); hits += r.events.filter((e) => e.type === 'hit').length;
+      out.pulls = (out.pulls ?? 0) + pulls;
+    }
+    out.push(`${d} m: ${(hits / out.pulls).toFixed(2)}`); out.pulls = 0;
+  }
+  console.log('shotgun pellets hitting per pull (of 12), spread only: ' + out.join(' | '));
+}
