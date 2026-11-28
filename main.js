@@ -908,6 +908,9 @@ function marker(id, cls, html, worldPos, opts = {}) {
 function hideMarker(id) { if (markers[id]) markers[id].style.display = 'none'; }
 
 function drawHud(states, a, b) {
+  // ship markers left over from ships not in this frame (a previous match's ships, escaped bombers) are hidden
+  const here = new Set(states.map((st) => 'ship_' + st.id));
+  for (const id of Object.keys(markers)) if (id.startsWith('ship_') && !here.has(id)) hideMarker(id);
   for (const st of states) {
     const id = 'ship_' + st.id;
     if (st.hp <= 0 && phase !== 'replay') { hideMarker(id); continue; }
