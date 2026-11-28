@@ -113,6 +113,7 @@ function updateDust() {
 // ---------------- ship model ----------------
 function plumeMat(color) { return new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }); }
 function makeShipMesh(bodyColor, opts = {}) {
+  if (opts.look === 'bomber') return makeBomberMesh(bodyColor, opts);
   const g = new THREE.Group();
   const mat = opts.ghost
     ? new THREE.MeshBasicMaterial({ color: opts.ghostColor, transparent: true, opacity: opts.ghostAlpha, depthWrite: false })
@@ -152,6 +153,32 @@ function setPlumes(mesh, ctl, flicker) {
   pl.sx.forEach((m) => sc(m, Math.max(0, ctl.strafe))); pl.sxn.forEach((m) => sc(m, Math.max(0, -ctl.strafe)));
   pl.vy.forEach((m) => sc(m, Math.max(0, ctl.vert))); pl.vyn.forEach((m) => sc(m, Math.max(0, -ctl.vert)));
   mesh.userData.engineLight.intensity = ctl.main * 60 * f;
+}
+// Bomber: the fighter shape at 2.3x, plus a dome + barrel per turret mount (barrels aimed every frame from st.ta).
+function makeBomberMesh(bodyColor, opts) {
+  const g = new THREE.Group();
+  const inner = makeShipMesh(bodyColor, { ...opts, look: 'fighter' }); inner.scale.setScalar(2.3); g.add(inner);
+  g.userData.plumes = inner.userData.plumes; g.userData.engineLight = inner.userData.engineLight;
+  if (g.userData.engineLight) g.userData.engineLight.distance = 120;
+  const def = opts.def; g.userData.turrets = [];
+  const domeMat = opts.ghost ? inner.children[0].material : new THREE.MeshStandardMaterial({ color: 0x3a3f47, metalness: 0.6, roughness: 0.4 });
+  def?.mounts.forEach((m, k) => {
+    if (m.type !== 'turret') return;
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(1.8, 14, 10), domeMat); dome.position.set(...m.at); g.add(dome);
+    const pivot = new THREE.Group(); pivot.position.set(...m.at); g.add(pivot);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 6, 8), domeMat); barrel.rotation.x = -Math.PI / 2; barrel.position.z = -3; pivot.add(barrel);
+    g.userData.turrets.push({ k, mount: m, pivot });
+  });
+  return g;
+}
+const NO_Q = { q: [0, 0, 0, 1], pos: [0, 0, 0] };
+const FWD_LOCAL = new THREE.Vector3(0, 0, -1);
+function aimTurrets(mesh, st) {
+  for (const t of mesh.userData.turrets ?? []) {
+    const ta = st.ta?.[t.k]; if (!ta) continue;
+    const d = S.turretDir(NO_Q, t.mount, ta[0], ta[1]); // barrel direction in the ship's own frame
+    t.pivot.quaternion.setFromUnitVectors(FWD_LOCAL, new THREE.Vector3(d[0], d[1], d[2]));
+  }
 }
 const placeMesh = (mesh, st) => { mesh.position.set(st.pos[0], st.pos[1], st.pos[2]); mesh.quaternion.set(st.q[0], st.q[1], st.q[2], st.q[3]); };
 
@@ -238,7 +265,8 @@ function updateFiringAid(i, dt) {
   const g = plan.ghost[i], e = plan.foeProj?.[i], end = plan.g;
   setLine(gunLine, [g.pos, S.add(g.pos, S.scl(S.fwdOf(g.q), FA.LINE_LEN))]);
   setLine(finalGunLine, [end.pos, S.add(end.pos, S.scl(S.fwdOf(end.q), FA.LINE_LEN))]);
-  const L = e && targetShip()?.hp > 0 ? S.leadPoint(g, e) : null;
+  const wpn = noseWeapon(selShip());
+  const L = e && targetShip()?.hp > 0 ? S.leadPoint(g, e, wpn.speed, wpn.life) : null;
   aimRings.forEach((r) => (r.visible = !!L));
   if (!L) return;
   const rel = S.sub(L.point, g.pos), f = S.fwdOf(g.q);
@@ -259,9 +287,10 @@ const stickGhost = makeStick(PAL.you.stickHi, 0.25), stickFoeGhost = makeStick(P
 const views = {};
 function makeView(ship) {
   const pal = ship.team === 'a' ? PAL.you : PAL.foe;
-  const mesh = makeShipMesh(pal.body); scene.add(mesh);
+  const def = S.defOf(ship);
+  const mesh = makeShipMesh(pal.body, { look: def.look, def }); scene.add(mesh);
   mesh.traverse((o) => (o.userData.shipId = ship.id));
-  const ghost = makeShipMesh(0, { ghost: true, ghostColor: pal.ghost, ghostAlpha: 0.4 }); scene.add(ghost);
+  const ghost = makeShipMesh(0, { ghost: true, ghostColor: pal.ghost, ghostAlpha: 0.4, look: def.look, def }); scene.add(ghost);
   return views[ship.id] = { mesh, ghost, rib: makeRibbon(), hist: makeRibbon(), stick: makeStick(pal.stickHi, 0.5) };
 }
 function clearViews() {
@@ -290,7 +319,12 @@ function spawnFlash(p) {
 }
 
 // ---------------- game state ----------------
-let scenarioKey = 'instant3v3';
+// The weapon a ship aims with its nose (first fixed mount), for lead / firing-aid maths.
+function noseWeapon(ship) { const m = ship && S.defOf(ship).mounts.find((x) => x.type === 'fixed'); return S.WEAPONS[m ? m.weapon : 'gun']; }
+let scenarioKey = new URLSearchParams(location.search).get('scenario') || 'instant3v3';
+if (!SCENARIOS[scenarioKey]) scenarioKey = 'instant3v3';
+let exits = {}, escaped = [];            // bomber exit points (from the scenario) and ships that got out
+const ESCAPE_RADIUS = 200;               // m from its exit point: the bomber has escaped and leaves the fight
 // A scenario's ship list -> live sim ships (side 'a' = player, 'b' = AI)
 function buildWorld(sc) {
   return { ships: sc.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase() })), bullets: [] };
@@ -313,6 +347,7 @@ function targetShip(id = sel) {
 function newGame() {
   clearViews();
   world = buildWorld(SCENARIOS[scenarioKey]);
+  exits = Object.fromEntries(SCENARIOS[scenarioKey].ships.filter((e) => e.exit).map((e) => [e.id, e.exit])); escaped = [];
   world.ships.forEach(makeView);
   cmds = {}; lastCmds = {}; targets = {}; aiTargets = {};
   for (const s of world.ships) { lastCmds[s.id] = { ...S.neutralControls(), main: 0.3 }; if (s.team === 'a') cmds[s.id] = { ...lastCmds[s.id] }; }
@@ -347,7 +382,7 @@ function recomputePlan() {
   const g = ghost[ghost.length - 1], fg = foeProj ? foeProj[foeProj.length - 1] : null;
   let winStart = null, winEnd = null, minErr = 180;
   if (foeProj) for (let i = 0; i < ghost.length; i++) {
-    const L = S.leadPoint(ghost[i], foeProj[i]);
+    const L = S.leadPoint(ghost[i], foeProj[i], noseWeapon(selShip()).speed, noseWeapon(selShip()).life);
     if (!L) continue;
     const err = Math.acos(Math.max(-1, Math.min(1, S.dot(S.fwdOf(ghost[i].q), L.dir)))) * 180 / Math.PI;
     minErr = Math.min(minErr, err);
@@ -405,7 +440,7 @@ function commitTurn() {
   for (const s of alive('a')) turnCmds[s.id] = { ...cmds[s.id] };
   const t0 = performance.now();
   for (const me of alive('b')) {
-    const r = planShip(me, alive('a'), alive('b').filter((f) => f.id !== me.id), lastCmds, { targetId: aiTargets[me.id] });
+    const r = planShip(me, alive('a'), alive('b').filter((f) => f.id !== me.id), lastCmds, { targetId: aiTargets[me.id], exit: exits[me.id] });
     turnCmds[me.id] = r.cmd; aiTargets[me.id] = r.targetId;
   }
   const aiMs = performance.now() - t0;
@@ -430,6 +465,14 @@ function endReplay() {
   const r = lastResult;
   for (const s of world.ships) setRibbon(views[s.id].hist, r.hist.map((h) => h.ships.find((x) => x.id === s.id)), 3, s.team === 'a' ? PAL.you.hist : PAL.foe.hist, s.hp > 0 ? 0.3 : 0.12);
   setBullets(world.bullets);
+  // bombers that reached their exit leave the fight
+  for (const sh of [...world.ships]) {
+    if (sh.hp > 0 && exits[sh.id] && S.len(S.sub(sh.pos, exits[sh.id])) <= ESCAPE_RADIUS) {
+      escaped.push(sh); world.ships = world.ships.filter((x) => x.id !== sh.id);
+      for (const o of [views[sh.id].mesh, views[sh.id].ghost, views[sh.id].rib, views[sh.id].stick]) o.visible = false;
+      console.log(`[turn ${turn}] ${sh.name} ESCAPED`);
+    }
+  }
   if (!gameOver && (!alive('a').length || !alive('b').length)) {
     const won = alive('a').length > 0;
     gameOver = !alive('a').length && !alive('b').length ? 'BOTH SQUADRONS DESTROYED' : won ? 'ENEMY SQUADRON DESTROYED' : 'YOUR SQUADRON WAS DESTROYED';
@@ -466,6 +509,7 @@ function buildRoster() {
       `${warn ? '<span class="warn" title="No new orders: every control unchanged from last turn and guns off">⚠ no new orders</span>' : ''}</div>`;
   });
   h += '<div class="rh" style="margin-top:6px">ENEMIES <span>click / F to target</span></div>';
+  escaped.forEach((s) => { h += `<div class="rr foe dead">${s.name} <span class="tg">escaped</span></div>`; });
   world.ships.filter((s) => s.team === 'b').forEach((s) => {
     h += `<div class="rr foe ${s.hp <= 0 ? 'dead' : ''} ${targetShip()?.id === s.id ? 'tgt' : ''}" data-id="${s.id}">${s.name} <span class="hp">${pips(s.hp, '#FF394B', s)}</span>${targetShip()?.id === s.id ? '<span class="tg">your target</span>' : ''}</div>`;
   });
@@ -759,7 +803,8 @@ function drawInfo(a, b) {
   if (!b) { document.getElementById('info').innerHTML = `<div style="color:#fff;font-weight:700">${a.name}</div>` + row('Speed', `${S.len(a.vel).toFixed(1)} m/s`); return; }
   const rel = S.sub(b.pos, a.pos), range = S.len(rel), relV = S.sub(b.vel, a.vel);
   const closing = -S.dot(relV, S.norm(rel));
-  const L = b.hp > 0 ? S.leadPoint(a, b) : null;
+  const wpn = noseWeapon(selShip());
+  const L = b.hp > 0 ? S.leadPoint(a, b, wpn.speed, wpn.life) : null;
   const aimNow = L ? Math.acos(clamp(S.dot(S.fwdOf(a.q), L.dir), -1, 1)) * 180 / Math.PI : null;
   let h = `<div style="color:#fff;font-weight:700;margin-bottom:2px">${a.name} <span style="color:#7d8ea3;font-weight:400">vs</span> <span style="color:#ff8b8b">${b.name}</span></div>`;
   h += row('Speed', `${S.len(a.vel).toFixed(1)} m/s`);
@@ -771,7 +816,7 @@ function drawInfo(a, b) {
     const w = plan.winStart !== null ? `${(plan.winStart * S.SCRAMBLE.DT).toFixed(1)}–${(plan.winEnd * S.SCRAMBLE.DT).toFixed(1)} s` : 'none';
     h += `<div style="margin-top:6px;color:#8fb3e6">This plan (vs ${b.name} holding course)</div>`;
     h += row('Guns window', w, plan.winStart !== null ? 'good' : '');
-    h += row('Best aim error', `${plan.minErr.toFixed(1)}°`, plan.minErr < 2.5 ? 'good' : '');
+    h += row('Best aim error', plan.minErr >= 180 ? 'out of range all turn' : `${plan.minErr.toFixed(1)}°`, plan.minErr < 2.5 ? 'good' : '');
     h += row('End range', `${S.len(S.sub(plan.fg.pos, plan.g.pos)).toFixed(0)} m`);
     h += row('End speed', `${S.len(plan.g.vel).toFixed(1)} m/s`);
     if (lastResult) h += row('Last ghost error', `${lastResult.gap.toFixed(3)} m`);
@@ -781,8 +826,9 @@ function drawInfo(a, b) {
   document.getElementById('info').innerHTML = h;
 }
 function drawTopbar() {
-  document.getElementById('hpYou').textContent = `${alive('a').length} / 3`;
-  document.getElementById('hpFoe').textContent = `${alive('b').length} / 3`;
+  const total = (t) => SCENARIOS[scenarioKey].ships.filter((e) => e.side === t).length;
+  document.getElementById('hpYou').textContent = `${alive('a').length} / ${total('a')}`;
+  document.getElementById('hpFoe').textContent = `${alive('b').length} / ${total('b')}`;
   document.getElementById('turnNo').textContent = turn;
   const ph = document.getElementById('phase');
   ph.textContent = phase === 'planning' ? 'PLANNING' : replayingOld ? 'REPLAY (last turn)' : 'TURN RUNNING';
@@ -836,7 +882,7 @@ addEventListener('keydown', (e) => {
 // ---------------- main loop ----------------
 let last = performance.now(), clockT = 0;
 function interpState(h0, h1, u) {
-  return { id: h1.id, team: h1.team, name: h1.name, pos: S.add(h0.pos, S.scl(S.sub(h1.pos, h0.pos), u)), vel: S.add(h0.vel, S.scl(S.sub(h1.vel, h0.vel), u)), q: qq(h0.q).slerp(qq(h1.q), u).toArray(), ctl: h1.ctl, hp: h1.hp };
+  return { id: h1.id, team: h1.team, name: h1.name, pos: S.add(h0.pos, S.scl(S.sub(h1.pos, h0.pos), u)), vel: S.add(h0.vel, S.scl(S.sub(h1.vel, h0.vel), u)), q: qq(h0.q).slerp(qq(h1.q), u).toArray(), ctl: h1.ctl, hp: h1.hp, ta: h1.ta };
 }
 function frame(now) {
   const dt = clamp((now - last) / 1000, 0, 0.05); last = now; clockT += dt; // rAF time can precede `last` on the first frame
@@ -863,7 +909,7 @@ function frame(now) {
     placeMesh(youMoving, plan.ghost[i]);
     plan.movingIndex = i;
   }
-  states.forEach((st, k) => setPlumes(views[st.id].mesh, st.hp > 0 ? st.ctl : S.neutralControls(), Math.sin(clockT * 50 + k)));
+  states.forEach((st, k) => { if (!views[st.id]) return; setPlumes(views[st.id].mesh, st.hp > 0 ? st.ctl : S.neutralControls(), Math.sin(clockT * 50 + k)); aimTurrets(views[st.id].mesh, st); });
   for (let i = flashes.length - 1; i >= 0; i--) {
     const f = flashes[i]; f.t += dt; const sc = 4 + f.t * 40; f.m.scale.set(sc, sc, sc); f.m.material.opacity = Math.max(0, 1 - f.t / 0.5);
     if (f.t > 0.5) { scene.remove(f.m); flashes.splice(i, 1); }

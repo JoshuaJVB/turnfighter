@@ -301,5 +301,5 @@ function flakBurst(b, ships, frame, events) {
   events.push({ frame, type: 'burst', by: b.owner, pos: [...b.pos], hits });
 }
 function snapshot(ships, bullets) {
-  return { ships: ships.map(cloneShip), bullets: bullets.map((b) => ({ team: b.team, weapon: b.weapon, kind: b.kind, pos: [...b.pos], vel: [...b.vel] })) };
+  return { ships: ships.map(cloneShip), bullets: bullets.map((b) => ({ team: b.team, owner: b.owner, weapon: b.weapon, kind: b.kind, pos: [...b.pos], vel: [...b.vel] })) };
 }

@@ -21,6 +21,8 @@ function aimCommand(s, dir, base) {
 // assumedCmds: { [id]: controls } guesses for everyone else. opts.targetId keeps last turn's target if still alive.
 // Returns { cmd, targetId }.
 export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
+  // Bombers don't dogfight: they hold a course for their exit point; their turrets fight on their own (sim.js).
+  if (S.defOf(me).role === 'bomber') return planBomber(me, opts.exit);
   const samples = opts.samples ?? 160;
   if (!hostiles.length) return { cmd: { ...S.neutralControls() }, targetId: null };
   // target: keep the old one if alive, else the nearest
@@ -91,4 +93,17 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
   }
   best.cmd.fire = fire;
   return { cmd: best.cmd, targetId: target.id };
+}
+
+// Bomber: hold a cruise velocity toward the exit (no drag in space, so it must burn to correct, then coast).
+// Nose goes along the needed velocity change; once on course it points at the exit and coasts. No guns of its own.
+const BOMBER_CRUISE = 60; // m/s, placeholder
+export function planBomber(me, exit) {
+  if (!exit) return { cmd: { ...S.neutralControls() }, targetId: null };
+  const dir = S.norm(S.sub(exit, me.pos));
+  const dv = S.sub(S.scl(dir, BOMBER_CRUISE), me.vel), need = S.len(dv);
+  if (need < 3) return { cmd: { ...aimCommand(me, dir, S.neutralControls()), roll: 0 }, targetId: null };
+  const facing = S.dot(S.fwdOf(me.q), S.norm(dv)); // only burn once the nose is roughly along the correction
+  const main = facing > 0.9 ? clamp(need / 15, 0.15, 1) : 0;
+  return { cmd: { ...aimCommand(me, S.norm(dv), { ...S.neutralControls(), main }), roll: 0 }, targetId: null };
 }
