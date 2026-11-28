@@ -3,9 +3,12 @@
 import * as S from './sim.js';
 import { planShip } from './ai.js';
 import { SCENARIOS } from './data/scenarios.js';
+import { buildMatch } from './spawn.js';
+// fixed setup so runs are comparable: crossing approach, medium distance, seed 'check'
+const MATCH = buildMatch(SCENARIOS.intercept, { approach: 'crossing', seed: 'check' });
 const sc = SCENARIOS.intercept;
-const exits = Object.fromEntries(sc.ships.filter((e) => e.exit).map((e) => [e.id, e.exit]));
-let world = { ships: sc.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.id })), bullets: [] };
+const exits = Object.fromEntries(MATCH.ships.filter((e) => e.exit).map((e) => [e.id, e.exit]));
+let world = { ships: MATCH.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.id })), bullets: [] };
 const D = S.shipDef('bomber'), reach = S.WEAPONS.flak.speed * S.WEAPONS.flak.life;
 const stat = {}; for (const b of ['b1', 'b2']) D.mounts.forEach((m) => (stat[`${b}.${m.name}`] = { inReach: 0, inArc: 0, minErr: 999 }));
 const azEl = (s, m, p) => { const q = S.qmul(s.q, S.qLookRotation(m.facing, m.up)), inv = [-q[0], -q[1], -q[2], q[3]]; const d = S.qrot(inv, S.sub(p, S.add(s.pos, S.qrot(s.q, m.at)))); return [Math.atan2(d[0], -d[2]) * 180 / Math.PI, Math.atan2(d[1], Math.hypot(d[0], d[2])) * 180 / Math.PI]; };

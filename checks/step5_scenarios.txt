@@ -1,0 +1,27 @@
+headon    heading angle 180 deg (range 180-180) | B ahead of A 20/20 | A ahead of B 20/20 | distinct start directions 13
+crossing  heading angle 90 deg (range 90-90) | B ahead of A 20/20 | A ahead of B 20/20 | distinct start directions 13
+merge     heading angle 180 deg (range 180-180) | B ahead of A 20/20 | A ahead of B 20/20 | distinct start directions 12
+bounced   heading angle 0 deg (range 0-0) | B ahead of A 0/20 | A ahead of B 20/20 | distinct start directions 12
+pursuing  heading angle 0 deg (range 0-0) | B ahead of A 20/20 | A ahead of B 0/20 | distinct start directions 12
+
+intercept: one bomber killed, one escaped          -> WIN  | INTERCEPT SUCCESSFUL | Bombers destroyed 1 / 2 (need 1) · escaped 1
+intercept: both escaped                            -> LOSS | THE BOMBERS GOT THROUGH | Bombers destroyed 0 / 2 (need 1) · escaped 2
+intercept: your fighters all dead, bombers flying  -> LOSS | YOUR FIGHTERS WERE DESTROYED | Bombers destroyed 0 / 2 (need 1) · escaped 0
+intercept: still in progress                       -> ongoing | THE BOMBERS GOT THROUGH | Bombers destroyed 0 / 2 (need 1) · escaped 0
+escort: one out, one lost                          -> WIN  | ESCORT SUCCESSFUL | Bombers out 1 / 2 (need 1) · lost 1
+escort: enemies all dead, bombers still flying     -> WIN  | ESCORT SUCCESSFUL | Bombers out 0 / 2 (need 1) · lost 0
+escort: both bombers lost                          -> LOSS | THE BOMBERS WERE LOST | Bombers out 0 / 2 (need 1) · lost 2
+attrition: enemy wiped                             -> WIN  | ENEMY SQUADRON DESTROYED | Your ships 1 · enemy 0
+
+instant3v3 s1 bounced   -> WIN  after 40 turns: ENEMY SQUADRON DESTROYED | Your ships 3 · enemy 0
+instant3v3 s2 merge     -> unfinished after 45 turns: YOUR SQUADRON WAS DESTROYED | Your ships 2 · enemy 2
+instant3v3 s3 crossing  -> WIN  after 24 turns: ENEMY SQUADRON DESTROYED | Your ships 3 · enemy 0
+instant3v3 s4 bounced   -> LOSS after 33 turns: YOUR SQUADRON WAS DESTROYED | Your ships 0 · enemy 2
+intercept  s1 bounced   -> WIN  after 13 turns: INTERCEPT SUCCESSFUL | Bombers destroyed 2 / 2 (need 1) · escaped 0
+intercept  s2 merge     -> WIN  after 18 turns: INTERCEPT SUCCESSFUL | Bombers destroyed 1 / 2 (need 1) · escaped 1
+intercept  s3 crossing  -> WIN  after 18 turns: INTERCEPT SUCCESSFUL | Bombers destroyed 1 / 2 (need 1) · escaped 1
+intercept  s4 bounced   -> WIN  after 17 turns: INTERCEPT SUCCESSFUL | Bombers destroyed 1 / 2 (need 1) · escaped 1
+escort     s1 bounced   -> WIN  after 18 turns: ESCORT SUCCESSFUL | Bombers out 2 / 2 (need 1) · lost 0
+escort     s2 merge     -> LOSS after 18 turns: THE BOMBERS WERE LOST | Bombers out 0 / 2 (need 1) · lost 2
+escort     s3 crossing  -> WIN  after 18 turns: ESCORT SUCCESSFUL | Bombers out 1 / 2 (need 1) · lost 1
+escort     s4 bounced   -> LOSS after 15 turns: THE BOMBERS WERE LOST | Bombers out 0 / 2 (need 1) · lost 2

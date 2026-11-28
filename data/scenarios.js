@@ -1,29 +1,39 @@
-// Scenarios. Side 'a' is the player, side 'b' the AI.
-// Each ship: id, type (key in SHIPS), position, facing (forward vector), velocity. Optional `up`.
+// Scenarios. Side 'a' is the player, side 'b' the AI. Where everyone starts comes from spawn.js
+// (approach type + distance + seed), so each match starts differently.
+// groups: role 'main' (fighters), 'bombers' (fly to an exit, turrets fight on their own), 'escort' (200 m above
+// their side's bombers). Your own bombers are flown by the AI; you command your fighters.
+// objective (pass marks follow Scramble's Objective rules: "at least half"):
+//   attrition — destroy every enemy ship; lose if all your ships are destroyed
+//   intercept — destroy at least half the enemy bombers before they escape
+//   escort    — get at least half your bombers out
 export const SCENARIOS = {
   instant3v3: {
     name: 'Instant Action — 3 v 3',
-    ships: [
-      { id: 'a1', side: 'a', type: 'fighterShotgun', pos: [0, 0, 0], fwd: [0, 0, -1], vel: [0, 0, -40] }, // lead: shotgun
-      { id: 'a2', side: 'a', type: 'fighter', pos: [-80, 0, 40], fwd: [0, 0, -1], vel: [0, 0, -40] },
-      { id: 'a3', side: 'a', type: 'fighter', pos: [80, 0, 40], fwd: [0, 0, -1], vel: [0, 0, -40] },
-      { id: 'b1', side: 'b', type: 'fighter', pos: [100, 120, -1100], fwd: [0, 0, 1], vel: [0, 0, 30] },
-      { id: 'b2', side: 'b', type: 'fighter', pos: [20, 120, -1180], fwd: [0, 0, 1], vel: [0, 0, 30] },
-      { id: 'b3', side: 'b', type: 'fighter', pos: [180, 120, -1180], fwd: [0, 0, 1], vel: [0, 0, 30] },
+    blurb: 'Three fighters each. Last squadron flying wins.',
+    objective: 'attrition',
+    groups: [
+      { side: 'a', role: 'main', types: ['fighterShotgun', 'fighter', 'fighter'] },
+      { side: 'b', role: 'main', types: ['fighter', 'fighter', 'fighter'] },
     ],
   },
-  // Test scenario for step 3 (the real Intercept comes with step 5): two bombers cross ahead of you toward
-  // their exit with two escorts 200 m above them (Scramble ESCORT_ALTITUDE_ABOVE_BOMBERS). Stop them.
   intercept: {
-    name: 'Intercept (test)',
-    ships: [
-      { id: 'a1', side: 'a', type: 'fighterShotgun', pos: [0, 0, 0], fwd: [0, 0, -1], vel: [0, 0, -40] },
-      { id: 'a2', side: 'a', type: 'fighter', pos: [-80, 0, 40], fwd: [0, 0, -1], vel: [0, 0, -40] },
-      { id: 'a3', side: 'a', type: 'fighter', pos: [80, 0, 40], fwd: [0, 0, -1], vel: [0, 0, -40] },
-      { id: 'b1', side: 'b', type: 'bomber', pos: [-700, 150, -900], fwd: [1, 0, 0], vel: [60, 0, 0], exit: [1700, 180, -900] },
-      { id: 'b2', side: 'b', type: 'bomber', pos: [-760, 190, -1010], fwd: [1, 0, 0], vel: [60, 0, 0], exit: [1700, 220, -1010] },
-      { id: 'b3', side: 'b', type: 'fighter', pos: [-680, 350, -940], fwd: [1, 0, 0], vel: [60, 0, 0] },
-      { id: 'b4', side: 'b', type: 'fighter', pos: [-740, 390, -1040], fwd: [1, 0, 0], vel: [60, 0, 0] },
+    name: 'Intercept',
+    blurb: 'Two bombers with a two-fighter escort are crossing the arena. Destroy at least one before they get out. Mind the flak turrets.',
+    objective: 'intercept',
+    groups: [
+      { side: 'a', role: 'main', types: ['fighterShotgun', 'fighter', 'fighter'] },
+      { side: 'b', role: 'bombers', types: ['bomber', 'bomber'] },
+      { side: 'b', role: 'escort', types: ['fighter', 'fighter'] },
+    ],
+  },
+  escort: {
+    name: 'Escort',
+    blurb: 'Your two bombers must cross the arena. Four enemy fighters want them dead. Get at least one out.',
+    objective: 'escort',
+    groups: [
+      { side: 'a', role: 'bombers', types: ['bomber', 'bomber'] },
+      { side: 'a', role: 'escort', types: ['fighterShotgun', 'fighter', 'fighter'] },
+      { side: 'b', role: 'main', types: ['fighter', 'fighter', 'fighter', 'fighter'] },
     ],
   },
 };

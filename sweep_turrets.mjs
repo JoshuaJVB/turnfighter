@@ -3,6 +3,9 @@
 import * as S from './sim.js';
 import { planShip } from './ai.js';
 import { SCENARIOS } from './data/scenarios.js';
+import { buildMatch } from './spawn.js';
+// fixed setup so runs are comparable: crossing approach, medium distance, seed 'check'
+const MATCH = buildMatch(SCENARIOS.intercept, { approach: 'crossing', seed: 'check' });
 const [arcs, mult] = [process.argv[2] ?? 'scramble', +(process.argv[3] ?? 1)];
 const B = S.SHIPS.bomber;
 if (arcs === 'hemi') B.mounts = [
@@ -13,8 +16,8 @@ if (arcs === 'hemi') B.mounts = [
 B.mounts = B.mounts.map((m) => ({ ...m, azRate: m.azRate * mult, elRate: m.elRate * mult }));
 // optional flak overrides: FLAK='fuse=80,blast=100,fuseMode=range'
 if (process.env.FLAK) for (const kv of process.env.FLAK.split(',')) { const [k, v] = kv.split('='); S.WEAPONS.flak[k] = isNaN(+v) ? v : +v; }
-const sc = SCENARIOS.intercept, exits = Object.fromEntries(sc.ships.filter((e) => e.exit).map((e) => [e.id, e.exit]));
-let world = { ships: sc.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.id })), bullets: [] };
+const sc = SCENARIOS.intercept, exits = Object.fromEntries(MATCH.ships.filter((e) => e.exit).map((e) => [e.id, e.exit]));
+let world = { ships: MATCH.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.id })), bullets: [] };
 const last = {}, tg = {}; let burstsThatHit = 0, shells = 0, flakOnA = 0, bursts = 0, bomberDeath = {}, escaped = [];
 for (let t = 0; t < 30; t++) {
   const cmds = {}, live = (tm) => world.ships.filter((s) => s.team === tm && s.hp > 0);

@@ -9,6 +9,8 @@ Run locally: Claude preview config `turnfighter` (python http.server on 127.0.0.
 ## Files
 - `data/ships.js`, `data/weapons.js`, `data/scenarios.js` — ship types (thrust, rotation, HP, size, weapon mounts), weapon types,
   and scenarios (who spawns where). The sim and the game read these; nothing ship-specific is hard-coded any more.
+- `spawn.js` — builds a match: scenario + approach (head-on / crossing / merge / bounced / pursuing) + distance + seed,
+  turned to a random 3D orientation. `objectives.js` — win / lose per scenario. Links: `?scenario=intercept&approach=crossing&seed=42`.
 - `checks/` — baseline logs; after a refactor, `node test_ai.mjs` / `node test_sim.mjs` must still match them.
 - `sim.js` — deterministic physics, ghost prediction, guns, turn resolution. The ghost runs the same `step()` as the real turn
   (same idea as Scramble `Aircraft.PredictFlightpath`, Aircraft.cs:2516).

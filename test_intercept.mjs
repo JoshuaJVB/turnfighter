@@ -2,9 +2,12 @@
 import * as S from './sim.js';
 import { planShip } from './ai.js';
 import { SCENARIOS } from './data/scenarios.js';
+import { buildMatch } from './spawn.js';
+// fixed setup so runs are comparable: crossing approach, medium distance, seed 'check'
+const MATCH = buildMatch(SCENARIOS.intercept, { approach: 'crossing', seed: 'check' });
 const sc = SCENARIOS.intercept, f = (x, n = 1) => x.toFixed(n);
-const exits = Object.fromEntries(sc.ships.filter((e) => e.exit).map((e) => [e.id, e.exit]));
-const build = () => ({ ships: sc.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.id })), bullets: [] });
+const exits = Object.fromEntries(MATCH.ships.filter((e) => e.exit).map((e) => [e.id, e.exit]));
+const build = () => ({ ships: MATCH.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.id })), bullets: [] });
 const azEl = (s, m, p) => { // same maths as sim.js turretAzEl
   const q = S.qmul(s.q, S.qLookRotation(m.facing, m.up)), inv = [-q[0], -q[1], -q[2], q[3]];
   const d = S.qrot(inv, S.sub(p, S.add(s.pos, S.qrot(s.q, m.at))));

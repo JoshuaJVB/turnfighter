@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import * as S from './sim.js';
 import { planShip } from './ai.js';
 import { SCENARIOS } from './data/scenarios.js';
+import { buildMatch, APPROACHES, DISTANCES } from './spawn.js';
+import { evaluate } from './objectives.js';
 
 // ---------------- palette (Scramble StreamingAssets/Config/Palette*.txt) ----------------
 const PAL = {
@@ -321,18 +323,24 @@ function spawnFlash(p) {
 // ---------------- game state ----------------
 // The weapon a ship aims with its nose (first fixed mount), for lead / firing-aid maths.
 function noseWeapon(ship) { const m = ship && S.defOf(ship).mounts.find((x) => x.type === 'fixed'); return S.WEAPONS[m ? m.weapon : 'gun']; }
-let scenarioKey = new URLSearchParams(location.search).get('scenario') || 'instant3v3';
-if (!SCENARIOS[scenarioKey]) scenarioKey = 'instant3v3';
+const URLP = new URLSearchParams(location.search);
+let scenarioKey = SCENARIOS[URLP.get('scenario')] ? URLP.get('scenario') : 'instant3v3';
+// approach: 'random' or a key of APPROACHES; distance: near / medium / far; seed: any string (same seed = same start)
+const match = { approach: URLP.get('approach') || 'random', distance: URLP.get('distance') || 'medium', seed: URLP.get('seed') || null };
+let matchInfo = null;                     // what spawn.js actually built (approach chosen, seed, start list)
 let exits = {}, escaped = [];            // bomber exit points (from the scenario) and ships that got out
 const ESCAPE_RADIUS = 200;               // m from its exit point: the bomber has escaped and leaves the fight
 // A scenario's ship list -> live sim ships (side 'a' = player, 'b' = AI)
-function buildWorld(sc) {
-  return { ships: sc.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase() })), bullets: [] };
+function buildWorld(entries) {
+  return { ships: entries.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase() })), bullets: [] };
 }
+// Ships you command: your side's fighters. Your bombers fly themselves (AI) toward their exit.
+const commandable = (sh) => sh.team === 'a' && S.defOf(sh).role !== 'bomber';
 // world.ships: team 'a' = yours, team 'b' = enemy. cmds: your orders per ship. sel: selected ship id.
 let world, cmds, cmd, lastCmds, targets, aiTargets, sel, turn, phase, lastResult, replay, plan, plans, projs, gameOver;
 const shipById = (id) => world.ships.find((s) => s.id === id);
 const alive = (team) => world.ships.filter((s) => s.team === team && s.hp > 0);
+const mine = () => world.ships.filter((s) => commandable(s) && s.hp > 0);
 const selShip = () => shipById(sel);
 function targetShip(id = sel) {
   const me = shipById(id); if (!me) return null;
@@ -346,26 +354,29 @@ function targetShip(id = sel) {
 }
 function newGame() {
   clearViews();
-  world = buildWorld(SCENARIOS[scenarioKey]);
-  exits = Object.fromEntries(SCENARIOS[scenarioKey].ships.filter((e) => e.exit).map((e) => [e.id, e.exit])); escaped = [];
+  const seed = match.seed ?? String(Math.floor(Math.random() * 1e9));
+  matchInfo = buildMatch(SCENARIOS[scenarioKey], { approach: match.approach, distance: match.distance, seed });
+  world = buildWorld(matchInfo.ships);
+  exits = Object.fromEntries(matchInfo.ships.filter((e) => e.exit).map((e) => [e.id, e.exit])); escaped = [];
+  console.log(`[match] ${scenarioKey}, approach ${matchInfo.approach}, distance ${match.distance}, seed ${seed}`);
   world.ships.forEach(makeView);
   cmds = {}; lastCmds = {}; targets = {}; aiTargets = {};
-  for (const s of world.ships) { lastCmds[s.id] = { ...S.neutralControls(), main: 0.3 }; if (s.team === 'a') cmds[s.id] = { ...lastCmds[s.id] }; }
+  for (const s of world.ships) { lastCmds[s.id] = { ...S.neutralControls(), main: 0.3 }; if (commandable(s)) cmds[s.id] = { ...lastCmds[s.id] }; }
   turn = 1; phase = 'planning'; lastResult = null; replay = null; gameOver = null; plan = null;
   document.getElementById('banner').style.display = 'none';
-  select('a1', true);
+  select(mine()[0]?.id, true);
   placeShips(world.ships);
 }
 function select(id, snap = false) {
-  const s = shipById(id); if (!s || s.team !== 'a' || s.hp <= 0) return;
+  const s = shipById(id); if (!s || !commandable(s) || s.hp <= 0) return;
   sel = id; cmd = cmds[id];
   if (snap) cam.snapQ = true;
   syncControls(); if (phase === 'planning') recomputePlan(); buildRoster();
 }
 function cycleSelection(dir = 1) {
-  const mine = alive('a'); if (!mine.length) return;
-  const i = mine.findIndex((s) => s.id === sel);
-  select(mine[(i + dir + mine.length) % mine.length].id);
+  const m = mine(); if (!m.length) return;
+  const i = m.findIndex((s) => s.id === sel);
+  select(m[(i + dir + m.length) % m.length].id);
 }
 
 // recompute ghosts: the SAME sim the turn will run. Every one of your ships, plus every enemy "if it holds course".
@@ -373,7 +384,7 @@ function recomputePlan() {
   plans = {}; projs = {};
   for (const s of world.ships) {
     if (s.hp <= 0) continue;
-    if (s.team === 'a') plans[s.id] = S.predict(s, cmds[s.id]);
+    if (commandable(s)) plans[s.id] = S.predict(s, cmds[s.id]);
     else projs[s.id] = S.predict(s, lastCmds[s.id]);
   }
   const ghost = plans[sel];
@@ -395,11 +406,11 @@ function drawPlans() {
   const tgt = targetShip();
   const show = phase === 'planning' && !gameOver;
   for (const s of world.ships) {
-    const vw = views[s.id], path = s.team === 'a' ? plans[s.id] : projs[s.id];
+    const vw = views[s.id], path = plans[s.id] ?? projs[s.id];
     if (!path || s.hp <= 0) { vw.rib.visible = vw.ghost.visible = false; continue; }
     vw.rib.visible = vw.ghost.visible = show;
     const isSel = s.id === sel, isTgt = tgt && s.id === tgt.id;
-    if (s.team === 'a') setRibbon(vw.rib, path, isSel ? 6 : 4, PAL.you.proj, isSel ? PAL.you.projA : 0.22);
+    if (s.team === 'a') setRibbon(vw.rib, path, isSel ? 6 : 4, PAL.you.proj, isSel ? PAL.you.projA : plans[s.id] ? 0.22 : 0.15);
     else setRibbon(vw.rib, path, isTgt ? 5 : 3.5, PAL.foe.proj, isTgt ? 0.45 : 0.2);
     placeMesh(vw.ghost, path[path.length - 1]);
     vw.ghost.traverse((o) => { if (o.material) o.material.opacity = isSel || isTgt ? 0.45 : 0.18; });
@@ -437,10 +448,12 @@ const noNewOrders = (id) => { const c = cmds[id], l = lastCmds[id]; return ORDER
 function commitTurn() {
   if (phase !== 'planning' || gameOver) return;
   const turnCmds = {};
-  for (const s of alive('a')) turnCmds[s.id] = { ...cmds[s.id] };
+  for (const s of mine()) turnCmds[s.id] = { ...cmds[s.id] };
   const t0 = performance.now();
-  for (const me of alive('b')) {
-    const r = planShip(me, alive('a'), alive('b').filter((f) => f.id !== me.id), lastCmds, { targetId: aiTargets[me.id], exit: exits[me.id] });
+  const aiShips = alive('b').concat(alive('a').filter((x) => !commandable(x)));
+  for (const me of aiShips) {
+    const foe = me.team === 'a' ? 'b' : 'a';
+    const r = planShip(me, alive(foe), alive(me.team).filter((f) => f.id !== me.id), lastCmds, { targetId: aiTargets[me.id], exit: exits[me.id] });
     turnCmds[me.id] = r.cmd; aiTargets[me.id] = r.targetId;
   }
   const aiMs = performance.now() - t0;
@@ -449,7 +462,7 @@ function commitTurn() {
   let gap = 0;
   // (ships killed mid-turn stop flying their orders, so only survivors are checked)
   for (const s of res.world.ships) if (plans[s.id] && s.hp > 0) gap = Math.max(gap, S.len(S.sub(s.pos, plans[s.id][plans[s.id].length - 1].pos)));
-  console.log(`[turn ${turn}] max ghost-vs-real gap ${gap.toFixed(6)} m, AI planned ${alive('b').length} ships in ${aiMs.toFixed(0)} ms, hits`, res.events.map((e) => `${e.by}>${e.on}`).join(',') || '-');
+  console.log(`[turn ${turn}] max ghost-vs-real gap ${gap.toFixed(6)} m, AI planned ${aiShips.length} ships in ${aiMs.toFixed(0)} ms, hits`, res.events.map((e) => `${e.by}>${e.on}`).join(',') || '-');
   lastResult = { ...res, cmds: turnCmds, startWorld: world, gap };
   world = res.world;
   for (const [id, c] of Object.entries(turnCmds)) lastCmds[id] = { ...c };
@@ -473,19 +486,22 @@ function endReplay() {
       console.log(`[turn ${turn}] ${sh.name} ESCAPED`);
     }
   }
-  if (!gameOver && (!alive('a').length || !alive('b').length)) {
-    const won = alive('a').length > 0;
-    gameOver = !alive('a').length && !alive('b').length ? 'BOTH SQUADRONS DESTROYED' : won ? 'ENEMY SQUADRON DESTROYED' : 'YOUR SQUADRON WAS DESTROYED';
+  const res = evaluate(SCENARIOS[scenarioKey].objective, world.ships, escaped, matchInfo.ships);
+  if (!gameOver && res.done) {
+    gameOver = res.title;
     const bn = document.getElementById('banner');
-    bn.innerHTML = `<span style="color:${won ? '#9fe39f' : '#ff8b8b'}">${gameOver}</span><br><button id="btnRestart">Restart</button>`;
+    bn.innerHTML = `<span style="color:${res.win ? '#9fe39f' : '#ff8b8b'}">${res.title}</span>` +
+      `<div class="bnsub">${res.status} · turn ${turn}</div>` +
+      `<button id="btnRestart">Play again</button> <button id="btnMenu2">Menu</button>`;
     bn.style.display = 'block';
     document.getElementById('btnRestart').onclick = newGame;
+    document.getElementById('btnMenu2').onclick = showMenu;
   }
   turn += replayingOld ? 0 : 1; replayingOld = false;
   phase = 'planning';
   document.getElementById('cockpit').classList.remove('locked');
   placeShips(world.ships);
-  if (!selShip() || selShip().hp <= 0) { const m = alive('a')[0]; if (m) sel = m.id; }
+  if (!selShip() || selShip().hp <= 0) { const m = mine()[0]; if (m) sel = m.id; }
   if (cmds[sel]) cmd = cmds[sel];
   syncControls(); recomputePlan(); setPlanVisible(!gameOver); buildRoster();
 }
@@ -500,23 +516,30 @@ function buildRoster() {
   const el = document.getElementById('roster'); if (!el || !world) return;
   // HP is a number now (flak and pellets will do partial damage): draw it as a bar
   const pips = (hp, col, s) => { const max = S.defOf(s).hp, f = Math.max(0, hp) / max; return `<span class="hpbar" title="${Math.max(0, hp).toFixed(1)} / ${max} HP"><i style="width:${(f * 100).toFixed(0)}%;background:${col}"></i></span>`; };
-  let h = '<div class="rh">YOUR SHIPS <span>1-3 / Tab / click</span></div>';
-  world.ships.filter((s) => s.team === 'a').forEach((s, i) => {
+  let h = `<div class="rh">${SCENARIOS[scenarioKey].name.toUpperCase()}</div><div class="objline">${evaluate(SCENARIOS[scenarioKey].objective, world.ships, escaped, matchInfo.ships).status}</div>`;
+  h += '<div class="rh" style="margin-top:4px">YOUR FIGHTERS <span>1-3 / Tab / click</span></div>';
+  world.ships.filter(commandable).forEach((s, i) => {
     const dead = s.hp <= 0, t = dead ? null : targetShip(s.id);
     const warn = !dead && noNewOrders(s.id);
     h += `<div class="rr ${s.id === sel ? 'sel' : ''} ${dead ? 'dead' : ''}" data-id="${s.id}"><b>${i + 1}</b> ${s.name} <span class="hp">${pips(s.hp, '#3990FF', s)}</span>` +
       `<span class="tg">${dead ? 'destroyed' : '→ ' + (t ? t.name : '-')}</span>${cmds[s.id]?.fire && !dead ? '<span class="fire">GUNS</span>' : ''}` +
       `${warn ? '<span class="warn" title="No new orders: every control unchanged from last turn and guns off">⚠ no new orders</span>' : ''}</div>`;
   });
+  const myBombers = world.ships.filter((s) => s.team === 'a' && !commandable(s)), myOut = escaped.filter((s) => s.team === 'a');
+  if (myBombers.length || myOut.length) {
+    h += '<div class="rh" style="margin-top:6px">YOUR BOMBERS <span>fly themselves</span></div>';
+    myOut.forEach((s) => { h += `<div class="rr dead">${s.name} <span class="tg">got out</span></div>`; });
+    myBombers.forEach((s) => { h += `<div class="rr ${s.hp <= 0 ? 'dead' : ''}" style="cursor:default">${s.name} <span class="hp">${pips(s.hp, '#3990FF', s)}</span><span class="tg">${s.hp <= 0 ? 'destroyed' : 'heading for exit'}</span></div>`; });
+  }
   h += '<div class="rh" style="margin-top:6px">ENEMIES <span>click / F to target</span></div>';
-  escaped.forEach((s) => { h += `<div class="rr foe dead">${s.name} <span class="tg">escaped</span></div>`; });
+  escaped.filter((s) => s.team === 'b').forEach((s) => { h += `<div class="rr foe dead">${s.name} <span class="tg">escaped</span></div>`; });
   world.ships.filter((s) => s.team === 'b').forEach((s) => {
     h += `<div class="rr foe ${s.hp <= 0 ? 'dead' : ''} ${targetShip()?.id === s.id ? 'tgt' : ''}" data-id="${s.id}">${s.name} <span class="hp">${pips(s.hp, '#FF394B', s)}</span>${targetShip()?.id === s.id ? '<span class="tg">your target</span>' : ''}</div>`;
   });
   el.innerHTML = h;
   el.querySelectorAll('.rr').forEach((r) => r.onclick = () => {
     const s = shipById(r.dataset.id); if (!s || s.hp <= 0) return;
-    if (s.team === 'a') select(s.id); else setTarget(s.id);
+    if (commandable(s)) select(s.id); else if (s.team === 'b') setTarget(s.id);
   });
 }
 function setTarget(id) {
@@ -868,7 +891,7 @@ function drawInfo(a, b) {
   document.getElementById('info').innerHTML = h;
 }
 function drawTopbar() {
-  const total = (t) => SCENARIOS[scenarioKey].ships.filter((e) => e.side === t).length;
+  const total = (t) => matchInfo.ships.filter((e) => e.side === t).length;
   document.getElementById('hpYou').textContent = `${alive('a').length} / ${total('a')}`;
   document.getElementById('hpFoe').textContent = `${alive('b').length} / ${total('b')}`;
   document.getElementById('turnNo').textContent = turn;
@@ -898,7 +921,7 @@ addEventListener('keydown', (e) => {
   const nudge = (key, d, lo = -1, hi = 1) => { cmd[key] = clamp(Math.round((cmd[key] + d) * 100) / 100, lo, hi); onCmdChanged(); };
   if (k === ' ' || k === 'enter') { e.preventDefault(); commitTurn(); }
   else if (k === 'tab') { e.preventDefault(); cycleSelection(e.shiftKey ? -1 : 1); }
-  else if (['1', '2', '3'].includes(k)) { const mine = world.ships.filter((x) => x.team === 'a'); const m = mine[+k - 1]; if (m) select(m.id); }
+  else if (['1', '2', '3'].includes(k)) { const m = world.ships.filter(commandable)[+k - 1]; if (m) select(m.id); }
   else if (k === 'f') boresightTarget();
   else if (k === 'g') { cmd.fire = !cmd.fire; onCmdChanged(); }
   else if (k === 'v') { cam.focus = cam.focus === 'ship' ? 'ghost' : 'ship'; cam.snapQ = true; }
@@ -967,8 +990,27 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+// ---------------- scenario picker ----------------
+function showMenu() {
+  const el = document.getElementById('menu');
+  const opt = (obj, cur) => Object.entries(obj).map(([k, v]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${typeof v === 'string' ? v : k[0].toUpperCase() + k.slice(1) + ' (' + v + ' m apart)'}</option>`).join('');
+  el.innerHTML = `<div class="mbox"><div class="mtitle">TURNFIGHTER</div><div class="msub">pick a mission</div>
+    <div class="mcards">${Object.entries(SCENARIOS).map(([k, sc]) => `<button class="mcard ${k === scenarioKey ? 'on' : ''}" data-k="${k}"><b>${sc.name}</b><span>${sc.blurb}</span></button>`).join('')}</div>
+    <div class="mopts"><label>Approach <select id="mApproach"><option value="random">Random</option>${opt(APPROACHES, match.approach)}</select></label>
+    <label>Distance <select id="mDistance">${opt(DISTANCES, match.distance)}</select></label></div>
+    <button class="go" id="mStart">START</button></div>`;
+  el.querySelectorAll('.mcard').forEach((b) => b.onclick = () => { scenarioKey = b.dataset.k; el.querySelectorAll('.mcard').forEach((x) => x.classList.toggle('on', x === b)); });
+  el.querySelector('#mStart').onclick = () => {
+    match.approach = el.querySelector('#mApproach').value; match.distance = el.querySelector('#mDistance').value; match.seed = null;
+    el.style.display = 'none'; newGame();
+  };
+  el.style.display = 'flex';
+}
+document.getElementById('btnMenu').onclick = showMenu;
+
 newGame();
+if (!URLP.get('scenario')) showMenu(); // straight into a match only from a deep link like ?scenario=intercept
 cam.snapQ = true;
 requestAnimationFrame(frame);
 // debug handle for automated checks
-window.__tf = { get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };
+window.__tf = { get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };

@@ -26,8 +26,12 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
   const samples = opts.samples ?? 160;
   if (!hostiles.length) return { cmd: { ...S.neutralControls() }, targetId: null };
   // target: keep the old one if alive, else the nearest
+  // keep last turn's target if alive; otherwise go for the nearest BOMBER if there is one (Scramble's
+  // HeursiticNearBomber idea: bombers are the prize), else the nearest ship
   let target = hostiles.find((h) => h.id === opts.targetId);
-  if (!target) target = hostiles.reduce((a, b) => (S.len(S.sub(a.pos, me.pos)) < S.len(S.sub(b.pos, me.pos)) ? a : b));
+  const bombers = hostiles.filter((h) => S.defOf(h).role === 'bomber');
+  const pool = bombers.length ? bombers : hostiles;
+  if (!target) target = pool.reduce((a, b) => (S.len(S.sub(a.pos, me.pos)) < S.len(S.sub(b.pos, me.pos)) ? a : b));
   const paths = {};
   for (const h of hostiles) paths[h.id] = S.predict(h, assumedCmds[h.id] ?? h.ctl);
   for (const f of friends) paths[f.id] = S.predict(f, assumedCmds[f.id] ?? f.ctl);
