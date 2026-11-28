@@ -1,11 +1,9 @@
 // 3v3, both sides flown by the AI planner. Logs per-turn ranges, hits and planning time.
 import * as S from './sim.js';
 import { planShip } from './ai.js';
-const mk = (id, team, pos, fwd, vel) => S.makeShip(pos, fwd, vel, undefined, { id, team, name: id });
-let world = { ships: [
-  mk('a1', 'a', [0, 0, 0], [0, 0, -1], [0, 0, -40]), mk('a2', 'a', [-80, 0, 40], [0, 0, -1], [0, 0, -40]), mk('a3', 'a', [80, 0, 40], [0, 0, -1], [0, 0, -40]),
-  mk('b1', 'b', [100, 120, -1100], [0, 0, 1], [0, 0, 30]), mk('b2', 'b', [20, 120, -1180], [0, 0, 1], [0, 0, 30]), mk('b3', 'b', [180, 120, -1180], [0, 0, 1], [0, 0, 30]),
-], bullets: [] };
+import { SCENARIOS } from './data/scenarios.js';
+// built from the scenario data, exactly like the game's newGame()
+let world = { ships: SCENARIOS.instant3v3.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.id })), bullets: [] };
 let last = {}, targets = {};
 for (let t = 0; t < 25; t++) {
   const t0 = performance.now(), cmds = {};

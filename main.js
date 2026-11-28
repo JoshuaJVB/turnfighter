@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as S from './sim.js';
 import { planShip } from './ai.js';
+import { SCENARIOS } from './data/scenarios.js';
 
 // ---------------- palette (Scramble StreamingAssets/Config/Palette*.txt) ----------------
 const PAL = {
@@ -289,6 +290,11 @@ function spawnFlash(p) {
 }
 
 // ---------------- game state ----------------
+let scenarioKey = 'instant3v3';
+// A scenario's ship list -> live sim ships (side 'a' = player, 'b' = AI)
+function buildWorld(sc) {
+  return { ships: sc.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase() })), bullets: [] };
+}
 // world.ships: team 'a' = yours, team 'b' = enemy. cmds: your orders per ship. sel: selected ship id.
 let world, cmds, cmd, lastCmds, targets, aiTargets, sel, turn, phase, lastResult, replay, plan, plans, projs, gameOver;
 const shipById = (id) => world.ships.find((s) => s.id === id);
@@ -306,11 +312,7 @@ function targetShip(id = sel) {
 }
 function newGame() {
   clearViews();
-  const mk = (id, team, pos, fwd, vel) => S.makeShip(pos, fwd, vel, undefined, { id, team, name: id.toUpperCase() });
-  world = { ships: [
-    mk('a1', 'a', [0, 0, 0], [0, 0, -1], [0, 0, -40]), mk('a2', 'a', [-80, 0, 40], [0, 0, -1], [0, 0, -40]), mk('a3', 'a', [80, 0, 40], [0, 0, -1], [0, 0, -40]),
-    mk('b1', 'b', [100, 120, -1100], [0, 0, 1], [0, 0, 30]), mk('b2', 'b', [20, 120, -1180], [0, 0, 1], [0, 0, 30]), mk('b3', 'b', [180, 120, -1180], [0, 0, 1], [0, 0, 30]),
-  ], bullets: [] };
+  world = buildWorld(SCENARIOS[scenarioKey]);
   world.ships.forEach(makeView);
   cmds = {}; lastCmds = {}; targets = {}; aiTargets = {};
   for (const s of world.ships) { lastCmds[s.id] = { ...S.neutralControls(), main: 0.3 }; if (s.team === 'a') cmds[s.id] = { ...lastCmds[s.id] }; }
@@ -453,18 +455,19 @@ function replayLast() {
 // ---------------- roster (your ships + enemies) ----------------
 function buildRoster() {
   const el = document.getElementById('roster'); if (!el || !world) return;
-  const pips = (hp, col) => Array.from({ length: S.SHIP.HP }, (_, i) => `<i style="background:${i < hp ? col : '#2a3646'}"></i>`).join('');
+  // HP is a number now (flak and pellets will do partial damage): draw it as a bar
+  const pips = (hp, col, s) => { const max = S.defOf(s).hp, f = Math.max(0, hp) / max; return `<span class="hpbar" title="${Math.max(0, hp).toFixed(1)} / ${max} HP"><i style="width:${(f * 100).toFixed(0)}%;background:${col}"></i></span>`; };
   let h = '<div class="rh">YOUR SHIPS <span>1-3 / Tab / click</span></div>';
   world.ships.filter((s) => s.team === 'a').forEach((s, i) => {
     const dead = s.hp <= 0, t = dead ? null : targetShip(s.id);
     const warn = !dead && noNewOrders(s.id);
-    h += `<div class="rr ${s.id === sel ? 'sel' : ''} ${dead ? 'dead' : ''}" data-id="${s.id}"><b>${i + 1}</b> ${s.name} <span class="hp">${pips(s.hp, '#3990FF')}</span>` +
+    h += `<div class="rr ${s.id === sel ? 'sel' : ''} ${dead ? 'dead' : ''}" data-id="${s.id}"><b>${i + 1}</b> ${s.name} <span class="hp">${pips(s.hp, '#3990FF', s)}</span>` +
       `<span class="tg">${dead ? 'destroyed' : '→ ' + (t ? t.name : '-')}</span>${cmds[s.id]?.fire && !dead ? '<span class="fire">GUNS</span>' : ''}` +
       `${warn ? '<span class="warn" title="No new orders: every control unchanged from last turn and guns off">⚠ no new orders</span>' : ''}</div>`;
   });
   h += '<div class="rh" style="margin-top:6px">ENEMIES <span>click / F to target</span></div>';
   world.ships.filter((s) => s.team === 'b').forEach((s) => {
-    h += `<div class="rr foe ${s.hp <= 0 ? 'dead' : ''} ${targetShip()?.id === s.id ? 'tgt' : ''}" data-id="${s.id}">${s.name} <span class="hp">${pips(s.hp, '#FF394B')}</span>${targetShip()?.id === s.id ? '<span class="tg">your target</span>' : ''}</div>`;
+    h += `<div class="rr foe ${s.hp <= 0 ? 'dead' : ''} ${targetShip()?.id === s.id ? 'tgt' : ''}" data-id="${s.id}">${s.name} <span class="hp">${pips(s.hp, '#FF394B', s)}</span>${targetShip()?.id === s.id ? '<span class="tg">your target</span>' : ''}</div>`;
   });
   el.innerHTML = h;
   el.querySelectorAll('.rr').forEach((r) => r.onclick = () => {

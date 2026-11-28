@@ -13,25 +13,26 @@ export const SCRAMBLE = {
 };
 export const FRAMES_PER_TURN = Math.round(SCRAMBLE.TURN_SIM_TIME / SCRAMBLE.DT); // 115
 
-// ---- Placeholder space numbers (no source; tune freely) ----
-export const SHIP = {
-  A_MAIN: 30,       // m/s^2 main engine, full throttle
-  RETRO_RATIO: 1.0, // retro as a share of main: equal to main (user 2026-11-28; was 0.8, originally 10 m/s^2)
-  RCS_RATIO: 0.75,  // lateral / vertical RCS as a share of main (user 2026-11-28; was 0.55, originally 6 m/s^2)
-  PITCH_RATE_DEG: 90, // user 2026-11-28: rotating about its own axes should be nimble; matches roll (was 45)
-  YAW_RATE_DEG: 90,   // same (was 30)
-  ROLL_RATE_DEG: SCRAMBLE.ROLL_RATE_DEG,
-  RADIUS: 7,        // body size, m
-  HIT_RADIUS: 12,   // hit sphere, m (a little generous for the PoC)
-  HP: 3,
-};
-SHIP.A_RETRO = SHIP.A_MAIN * SHIP.RETRO_RATIO; // 30 m/s^2
-SHIP.A_RCS = SHIP.A_MAIN * SHIP.RCS_RATIO;     // 22.5 m/s^2
-export const GUN = {
-  SPEED: 1000,      // m/s muzzle, added to ship velocity
-  RATE: 8,          // rounds/s
-  LIFE: 1.6,        // s
-};
+// ---- Ship and weapon types live in data/ (ships.js, weapons.js) ----
+import { SHIPS } from './data/ships.js';
+import { WEAPONS } from './data/weapons.js';
+export { SHIPS, WEAPONS };
+// Resolved ship type: data plus derived accelerations. One object per type, built once.
+const DEFS = {};
+export function shipDef(type = 'fighter') {
+  if (!DEFS[type]) {
+    const d = SHIPS[type];
+    if (!d) throw new Error(`unknown ship type ${type}`);
+    DEFS[type] = { ...d, type, A_MAIN: d.main, A_RETRO: d.main * d.retroRatio, A_RCS: d.main * d.rcsRatio };
+  }
+  return DEFS[type];
+}
+export const defOf = (s) => shipDef(s.type ?? 'fighter');
+// Back-compat views of the fighter + its gun (used by tools such as measure_momentum.mjs)
+const F = shipDef('fighter');
+export const SHIP = { A_MAIN: F.A_MAIN, A_RETRO: F.A_RETRO, A_RCS: F.A_RCS, RETRO_RATIO: F.retroRatio, RCS_RATIO: F.rcsRatio,
+  PITCH_RATE_DEG: F.pitch, YAW_RATE_DEG: F.yaw, ROLL_RATE_DEG: F.roll, RADIUS: F.radius, HIT_RADIUS: F.hitRadius, HP: F.hp };
+export const GUN = { SPEED: WEAPONS.gun.speed, RATE: WEAPONS.gun.rate, LIFE: WEAPONS.gun.life };
 
 // ---------- tiny vector / quaternion helpers (arrays, no allocations of note) ----------
 export const v3 = (x = 0, y = 0, z = 0) => [x, y, z];
@@ -102,18 +103,21 @@ function lagControls(actual, cmd, dt) {
 
 // id / team / name ride along on every state so multi-ship code can tell ships apart.
 export function makeShip(pos, fwd, vel = [0, 0, 0], up = [0, 1, 0], meta = {}) {
-  return { t: 0, pos: [...pos], vel: [...vel], q: qLookRotation(fwd, up), ctl: neutralControls(), hp: SHIP.HP, gunT: 0, id: meta.id, team: meta.team, name: meta.name };
+  const type = meta.type ?? 'fighter', d = shipDef(type);
+  return { t: 0, pos: [...pos], vel: [...vel], q: qLookRotation(fwd, up), ctl: neutralControls(), hp: d.hp, wt: d.mounts.map(() => 0), type, id: meta.id, team: meta.team, name: meta.name };
 }
-export function cloneShip(s) { return { t: s.t, pos: [...s.pos], vel: [...s.vel], q: [...s.q], ctl: { ...s.ctl }, hp: s.hp, gunT: s.gunT ?? 0, id: s.id, team: s.team, name: s.name }; }
+const timers = (s) => (s.wt ? [...s.wt] : defOf(s).mounts.map(() => 0));
+export function cloneShip(s) { return { t: s.t, pos: [...s.pos], vel: [...s.vel], q: [...s.q], ctl: { ...s.ctl }, hp: s.hp, wt: timers(s), type: s.type, id: s.id, team: s.team, name: s.name }; }
 
 // One fixed physics step. Returns a NEW state.
 export function step(s, cmd, dt = SCRAMBLE.DT) {
+  const D = defOf(s);
   const ctl = lagControls(s.ctl, cmd, dt);
   // body-frame acceleration
   const aBody = [
-    ctl.strafe * SHIP.A_RCS,
-    ctl.vert * SHIP.A_RCS,
-    -(ctl.main * SHIP.A_MAIN) + ctl.retro * SHIP.A_RETRO, // forward is -Z, retro pushes +Z
+    ctl.strafe * D.A_RCS,
+    ctl.vert * D.A_RCS,
+    -(ctl.main * D.A_MAIN) + ctl.retro * D.A_RETRO, // forward is -Z, retro pushes +Z
   ];
   const acc = qrot(s.q, aBody);
   // semi-implicit Euler (velocity first) - exact for constant acceleration per step order
@@ -122,14 +126,14 @@ export function step(s, cmd, dt = SCRAMBLE.DT) {
   // body angular velocity: pitch about +X (nose up), yaw about -Y (nose right), roll about -Z... (right wing down)
   const d2r = Math.PI / 180;
   const w = [
-    ctl.pitch * SHIP.PITCH_RATE_DEG * d2r,
-    -ctl.yaw * SHIP.YAW_RATE_DEG * d2r,
-    -ctl.roll * SHIP.ROLL_RATE_DEG * d2r,
+    ctl.pitch * D.pitch * d2r,
+    -ctl.yaw * D.yaw * d2r,
+    -ctl.roll * D.roll * d2r,
   ];
   const wl = len(w);
   let q = s.q;
   if (wl > 1e-9) q = qnorm(qmul(s.q, qFromAxisAngle(scl(w, 1 / wl), wl * dt)));
-  return { t: s.t + dt, pos, vel, q, ctl, hp: s.hp, gunT: s.gunT ?? 0, id: s.id, team: s.team, name: s.name, acc, w };
+  return { t: s.t + dt, pos, vel, q, ctl, hp: s.hp, wt: timers(s), type: s.type, id: s.id, team: s.team, name: s.name, acc, w };
 }
 
 // Predict `frames` states holding `cmd`. states[0] is the input state (like Scramble).
@@ -141,9 +145,10 @@ export function predict(s, cmd, frames = FRAMES_PER_TURN + 1) {
 }
 
 // ---------- guns ----------
-export function muzzle(s) {
-  const f = fwdOf(s.q);
-  return { pos: add(s.pos, scl(f, SHIP.RADIUS + 1)), vel: add(s.vel, scl(f, GUN.SPEED)) };
+// Where a fixed mount's round starts and how fast it goes (inherits the ship's velocity).
+export function muzzle(s, mount = defOf(s).mounts[0]) {
+  const w = WEAPONS[mount.weapon], f = fwdOf(s.q);
+  return { pos: add(s.pos, qrot(s.q, mount.at)), vel: add(s.vel, scl(f, w.speed)) };
 }
 // Closest approach of a straight segment (bullet over dt, relative to a target also moving) to target centre.
 export function segmentHits(bPos, bVel, tPos, tVel, dt, radius) {
@@ -155,10 +160,10 @@ export function segmentHits(bPos, bVel, tPos, tVel, dt, radius) {
 }
 
 // Lead point: where to aim so a round fired now meets a target that coasts at constant velocity.
-export function leadPoint(shooter, target) {
+export function leadPoint(shooter, target, speed = GUN.SPEED, life = GUN.LIFE) {
   const rp = sub(target.pos, shooter.pos), rv = sub(target.vel, shooter.vel);
   // |rp + rv t| = GUN.SPEED * t
-  const a = dot(rv, rv) - GUN.SPEED * GUN.SPEED, b = 2 * dot(rp, rv), c = dot(rp, rp);
+  const a = dot(rv, rv) - speed * speed, b = 2 * dot(rp, rv), c = dot(rp, rp);
   let t;
   if (Math.abs(a) < 1e-6) t = -c / b;
   else {
@@ -167,7 +172,7 @@ export function leadPoint(shooter, target) {
     const r1 = (-b - Math.sqrt(disc)) / (2 * a), r2 = (-b + Math.sqrt(disc)) / (2 * a);
     t = Math.min(...[r1, r2].filter((x) => x > 0));
   }
-  if (!isFinite(t) || t <= 0 || t > GUN.LIFE) return null;
+  if (!isFinite(t) || t <= 0 || t > life) return null;
   return { t, point: add(shooter.pos, add(rp, scl(rv, t))), dir: norm(add(rp, scl(rv, t))) };
 }
 
@@ -184,16 +189,23 @@ export function resolveTurn(world, cmds) {
     const next = ships.map((s) => {
       const c = s.hp > 0 ? (cmds[s.id] ?? neutralControls()) : neutralControls();
       const n = step(s, c); if (s.hp <= 0) n.hp = 0;
-      n.gunT = Math.max(0, (s.gunT ?? 0) - dt);
-      if (c.fire && s.hp > 0 && n.gunT <= 0) { const m = muzzle(n); bullets.push({ owner: s.id, team: s.team, pos: m.pos, vel: m.vel, age: 0 }); n.gunT = 1 / GUN.RATE; }
+      defOf(s).mounts.forEach((mount, k) => {
+        const w = WEAPONS[mount.weapon];
+        n.wt[k] = Math.max(0, n.wt[k] - dt);
+        if (mount.type === 'fixed' && c.fire && s.hp > 0 && n.wt[k] <= 0) {
+          const m = muzzle(n, mount);
+          bullets.push({ owner: s.id, team: s.team, weapon: mount.weapon, damage: w.damage, life: w.life, pos: m.pos, vel: m.vel, age: 0 });
+          n.wt[k] = 1 / w.rate;
+        }
+      });
       return n;
     });
     const keep = [];
     for (const b of bullets) {
-      const tgt = next.find((t) => t.team !== b.team && t.hp > 0 && segmentHits(b.pos, b.vel, t.pos, t.vel, dt, SHIP.HIT_RADIUS));
-      if (tgt) { tgt.hp -= 1; events.push({ frame: i, type: 'hit', on: tgt.id, by: b.owner, pos: [...tgt.pos] }); continue; }
+      const tgt = next.find((t) => t.team !== b.team && t.hp > 0 && segmentHits(b.pos, b.vel, t.pos, t.vel, dt, defOf(t).hitRadius));
+      if (tgt) { tgt.hp -= b.damage; events.push({ frame: i, type: 'hit', on: tgt.id, by: b.owner, damage: b.damage, pos: [...tgt.pos] }); continue; }
       b.pos = add(b.pos, scl(b.vel, dt)); b.age += dt;
-      if (b.age < GUN.LIFE) keep.push(b);
+      if (b.age < b.life) keep.push(b);
     }
     bullets = keep; ships = next;
     hist.push(snapshot(ships, bullets));
@@ -201,5 +213,5 @@ export function resolveTurn(world, cmds) {
   return { hist, events, world: { ships, bullets } };
 }
 function snapshot(ships, bullets) {
-  return { ships: ships.map(cloneShip), bullets: bullets.map((b) => ({ team: b.team, pos: [...b.pos] })) };
+  return { ships: ships.map(cloneShip), bullets: bullets.map((b) => ({ team: b.team, weapon: b.weapon, pos: [...b.pos] })) };
 }

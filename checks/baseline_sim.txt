@@ -1,0 +1,12 @@
+coast frames 115 t 2.3000 speed 50.0000 z -115.0000 expected z -115.0000
+main 10s dv 294.6000 ideal A*t 300.0000 ideal minus lag A*(t-TC) 294.0000 lagged throttle 1.0000
+retro vel after 2s 0.0000,0.0000,54.6001
+strafe vel after 2s 40.9501,0.0000,0.0000
+vert vel after 2s 0.0000,40.9501,0.0000
+pitch rate deg/s 90.0000 nose-up? fwd 0.0000,0.3090,-0.9511 right 1.0000,0.0000,0.0000
+yaw rate deg/s 90.0000 nose-right? fwd 0.3090,0.0000,-0.9511 right 0.9511,0.0000,0.3090
+roll rate deg/s 89.7000 right-wing-down? fwd 0.0000,0.0000,-1.0000 right 0.9514,-0.3080,0.0000
+ghost-vs-real end position gap over 5 turns (m), max 0
+lead time 0.5009 hits on crossing target 2 target hp 1
+hits aiming straight at it (no lead) 0
+friendly hits 0 wingman hp 3
