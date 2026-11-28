@@ -4,6 +4,7 @@ import { planShip } from './ai.js';
 import { SCENARIOS } from './data/scenarios.js';
 import { buildMatch, APPROACHES, DISTANCES } from './spawn.js';
 import { evaluate } from './objectives.js';
+import { createFx } from './fx.js';
 
 // ---------------- palette (Scramble StreamingAssets/Config/Palette*.txt) ----------------
 const PAL = {
@@ -300,25 +301,10 @@ function clearViews() {
   for (const k of Object.keys(views)) delete views[k];
 }
 
-// bullets + hit flashes
-function makeBulletPoints(color) {
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(600 * 3), 3)); geo.setDrawRange(0, 0);
-  const p = new THREE.Points(geo, new THREE.PointsMaterial({ color, size: 3, sizeAttenuation: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-  p.frustumCulled = false; scene.add(p); return p;
-}
-const bulletsYou = makeBulletPoints(0xbfe0ff), bulletsFoe = makeBulletPoints(0xffb0a0);
-function setBullets(list) {
-  for (const [pts, team] of [[bulletsYou, 'a'], [bulletsFoe, 'b']]) {
-    const arr = pts.geometry.attributes.position.array; let n = 0;
-    for (const b of list) if (b.team === team && n < 600) { arr.set(b.pos, n * 3); n++; }
-    pts.geometry.setDrawRange(0, n); pts.geometry.attributes.position.needsUpdate = true;
-  }
-}
-const flashes = [];
-function spawnFlash(p) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffe2a0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-  m.position.copy(v(p)); scene.add(m); flashes.push({ m, t: 0 });
-}
+// bullets, flak bursts, hit sparks: NFC-style effects (fx.js)
+const fx = createFx(scene, camera);
+function setBullets(list) { fx.setBullets(list); }
+function spawnFlash(p, ev) { fx.spawn(ev ?? { type: 'hit', pos: p }); }
 
 // ---------------- game state ----------------
 // The weapon a ship aims with its nose (first fixed mount), for lead / firing-aid maths.
@@ -1055,7 +1041,7 @@ function frame(now) {
     const i0 = Math.min(hist.length - 1, Math.floor(fT)), i1 = Math.min(hist.length - 1, i0 + 1), u = clamp(fT - i0, 0, 1);
     states = hist[i0].ships.map((h) => interpState(h, hist[i1].ships.find((x) => x.id === h.id) ?? h, u));
     setBullets(hist[i0].bullets);
-    for (const ev of replay.r.events) if (ev.frame <= i0 && !replay.firedEvents.has(ev)) { replay.firedEvents.add(ev); spawnFlash(ev.pos); }
+    for (const ev of replay.r.events) if (ev.frame <= i0 && !replay.firedEvents.has(ev)) { replay.firedEvents.add(ev); spawnFlash(ev.pos, ev); }
     placeShips(states);
     for (const st of states) {   // growing trails
       const trail = hist.slice(0, i0 + 1).map((h) => h.ships.find((x) => x.id === st.id)).concat([st]);
@@ -1071,10 +1057,7 @@ function frame(now) {
     plan.movingIndex = i;
   }
   states.forEach((st, k) => { if (!views[st.id]) return; setPlumes(views[st.id].mesh, st.hp > 0 ? st.ctl : S.neutralControls(), Math.sin(clockT * 50 + k)); aimTurrets(views[st.id].mesh, st); });
-  for (let i = flashes.length - 1; i >= 0; i--) {
-    const f = flashes[i]; f.t += dt; const sc = 4 + f.t * 40; f.m.scale.set(sc, sc, sc); f.m.material.opacity = Math.max(0, 1 - f.t / 0.5);
-    if (f.t > 0.5) { scene.remove(f.m); flashes.splice(i, 1); }
-  }
+  fx.update(dt);
   applyHeldKeys(dt);
   const a = mrA ?? states.find((x) => x.id === sel) ?? null;
   const tgt = targetShip(), b = tgt ? states.find((x) => x.id === tgt.id) : null;
@@ -1109,4 +1092,4 @@ if (!URLP.get('scenario')) showMenu(); // straight into a match only from a deep
 cam.snapQ = true;
 requestAnimationFrame(frame);
 // debug handle for automated checks
-window.__tf = { get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, startMatchReplay, exitMatchReplay, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };
+window.__tf = { get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, startMatchReplay, exitMatchReplay, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };
