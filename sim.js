@@ -129,8 +129,41 @@ const turretAngles = (s) => (s.ta ? s.ta.map((a) => (a ? [...a] : null)) : defOf
 export function cloneShip(s) { return { t: s.t, pos: [...s.pos], vel: [...s.vel], q: [...s.q], ctl: { ...s.ctl }, hp: s.hp, wt: timers(s), ta: turretAngles(s), sc: s.sc ?? 0, type: s.type, id: s.id, team: s.team, name: s.name }; }
 
 // One fixed physics step. Returns a NEW state.
+// ---------- brake autopilot (cmd.brake) ----------
+// Turn whichever end (nose or tail) is closer onto the direction of travel, then burn retro (nose forward) or main
+// (tail forward) to stop, easing off near zero; RCS cancels sideways drift meanwhile. A pure function of the ship's
+// state, evaluated every physics step, so the ghost predicts it exactly.
+// Rotation gain 1.0 /s (rate per radian of error) gives ~0.7 damping with the 0.5 s stick lag.
+export const BRAKE = { ALIGN_DEG: 12, ROT_GAIN: 1.0, STOP_SPEED: 0.3, EASE: 0.6 };
+export function brakeCommand(s, base = neutralControls()) {
+  const D = defOf(s), d2r = Math.PI / 180;
+  const c = { ...base, main: 0, retro: 0, strafe: 0, vert: 0, pitch: 0, roll: 0, yaw: 0 };
+  const sp = len(s.vel);
+  if (sp < BRAKE.STOP_SPEED) return c;
+  const vh = scl(s.vel, 1 / sp);
+  const noseFirst = dot(fwdOf(s.q), vh) >= 0;            // nose is the closer end -> keep it forward, brake on retro
+  const want = noseFirst ? vh : scl(vh, -1);              // where the nose should point
+  const inv = [-s.q[0], -s.q[1], -s.q[2], s.q[3]];
+  const d = qrot(inv, want);                              // in the ship's frame (forward = -Z)
+  const pitchErr = Math.atan2(d[1], -d[2]), yawErr = Math.atan2(d[0], -d[2]);
+  c.pitch = Math.max(-1, Math.min(1, BRAKE.ROT_GAIN * pitchErr / (D.pitch * d2r)));
+  c.yaw = Math.max(-1, Math.min(1, BRAKE.ROT_GAIN * yawErr / (D.yaw * d2r)));
+  const off = Math.acos(Math.max(-1, Math.min(1, dot(fwdOf(s.q), want)))) / d2r;
+  if (off < BRAKE.ALIGN_DEG) {
+    const A = noseFirst ? D.A_RETRO : D.A_MAIN;
+    const thr = Math.max(0, Math.min(1, sp / (A * BRAKE.EASE)));
+    if (noseFirst) c.retro = thr; else c.main = thr;
+  }
+  // sideways / vertical drift in the ship's frame, cancelled with RCS
+  const vb = qrot(inv, s.vel);
+  c.strafe = Math.max(-1, Math.min(1, -vb[0] / (D.A_RCS * BRAKE.EASE)));
+  c.vert = Math.max(-1, Math.min(1, -vb[1] / (D.A_RCS * BRAKE.EASE)));
+  return c;
+}
+
 export function step(s, cmd, dt = SCRAMBLE.DT) {
   const D = defOf(s);
+  if (cmd.brake) cmd = brakeCommand(s, cmd);
   const ctl = lagControls(s.ctl, cmd, dt);
   // body-frame acceleration
   const aBody = [

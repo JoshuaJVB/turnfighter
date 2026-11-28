@@ -451,7 +451,7 @@ function placeShips(ships) {
 // Scramble AircraftHasInteractedWarning (stick + pedals unchanged and guns off), widened here to every
 // control, because throttle, retro and RCS are real orders in this game.
 const ORDER_KEYS = ['pitch', 'roll', 'yaw', 'main', 'retro', 'strafe', 'vert'];
-const noNewOrders = (id) => { const c = cmds[id], l = lastCmds[id]; return ORDER_KEYS.every((k) => c[k] === l[k]) && !c.fire; };
+const noNewOrders = (id) => { const c = cmds[id], l = lastCmds[id]; return ORDER_KEYS.every((k) => c[k] === l[k]) && !c.fire && !c.brake; };
 
 function commitTurn() {
   if (phase !== 'planning' || gameOver) return;
@@ -592,7 +592,7 @@ function buildRoster() {
     const dead = s.hp <= 0, t = dead ? null : targetShip(s.id);
     const warn = !dead && noNewOrders(s.id);
     h += `<div class="rr ${s.id === sel ? 'sel' : ''} ${dead ? 'dead' : ''}" data-id="${s.id}"><b>${i + 1}</b> ${s.name} <span class="hp">${pips(s.hp, '#3990FF', s)}</span>` +
-      `<span class="tg">${dead ? 'destroyed' : '→ ' + (t ? t.name : '-')}</span>${cmds[s.id]?.fire && !dead ? '<span class="fire">GUNS</span>' : ''}` +
+      `<span class="tg">${dead ? 'destroyed' : '→ ' + (t ? t.name : '-')}</span>${cmds[s.id]?.fire && !dead ? '<span class="fire">GUNS</span>' : ''}${cmds[s.id]?.brake && !dead ? '<span class="fire" style="color:#9fe39f">BRAKE</span>' : ''}` +
       `${warn ? '<span class="warn" title="No new orders: every control unchanged from last turn and guns off">⚠ no new orders</span>' : ''}</div>`;
   });
   const myBombers = world.ships.filter((s) => s.team === 'a' && !commandable(s)), myOut = escaped.filter((s) => s.team === 'a');
@@ -772,6 +772,8 @@ function syncControls(actual) {
   setReadout('vStick', `pitch ${numSpan('pitch')}   roll ${numSpan('roll')}`);
   setReadout('vYaw', numSpan('yaw'));
   const bg = document.getElementById('btnGuns'); bg.textContent = cmd.fire ? 'GUNS: FIRE' : 'GUNS: HOLD'; bg.classList.toggle('on', cmd.fire);
+  const bb = document.getElementById('btnBrake'); bb.textContent = cmd.brake ? 'BRAKE: ON' : 'BRAKE (B)'; bb.classList.toggle('brake', !!cmd.brake);
+  document.getElementById('cockpit').classList.toggle('braking', !!cmd.brake);
 }
 // ---- typed values: click a readout number, type a percentage (decimals OK), Enter / click away applies, Esc cancels ----
 const NUM_RANGE = { main: [0, 100], retro: [0, 100], vert: [-100, 100], strafe: [-100, 100], pitch: [-100, 100], roll: [-100, 100], yaw: [-100, 100] };
@@ -796,6 +798,9 @@ document.getElementById('cockpit').addEventListener('click', (e) => {
   inp.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') finish(true); else if (ev.key === 'Escape') finish(false); });
   inp.addEventListener('blur', () => finish(true));
 });
+// Brake autopilot (sim.js brakeCommand): turn nose or tail onto the direction of travel, then retro / main to a stop.
+function toggleBrake() { if (phase !== 'planning' || gameOver || !cmd) return; cmd.brake = !cmd.brake; onCmdChanged(); }
+document.getElementById('btnBrake').onclick = toggleBrake;
 document.getElementById('btnGuns').onclick = () => { cmd.fire = !cmd.fire; onCmdChanged(); };
 document.getElementById('btnZero').onclick = () => zeroControls();
 document.getElementById('btnZeroThr').onclick = () => zeroThrottles();
@@ -1001,6 +1006,7 @@ addEventListener('keydown', (e) => {
   else if (k === 'c') { cam.mode = cam.mode === 'chase' ? 'free' : 'chase'; }
   else if (k === 't') { cam.padlock = !cam.padlock; if (cam.padlock) { cam.orbit.ship.az = 0; cam.orbit.ship.el = 0.2; } } // T: start over your shoulder, facing the target
   else if (k === 'x') zeroControls();
+  else if (k === 'b') toggleBrake();
   else if (k === 'z' && phase === 'planning') zeroThrottles();
   else if (k === 'r') replayLast();
   else if (k === 'h') document.getElementById('help').classList.toggle('hide');

@@ -1,0 +1,5 @@
+flying nose-first         speed per turn: 3.1 0.0 m/s | stopped after 2 turns (4.6 s) | burned RETRO | ghost gap 0 m
+flying tail-first         speed per turn: 3.1 0.0 m/s | stopped after 2 turns (4.6 s) | burned  MAIN | ghost gap 0 m
+sideways (90 deg)         speed per turn: 17.2 0.1 m/s | stopped after 2 turns (4.6 s) | burned RETRO | ghost gap 0 m
+nose 60 deg off, rolled   speed per turn: 12.0 0.1 m/s | stopped after 2 turns (4.6 s) | burned RETRO | ghost gap 0 m
+fast, 150 m/s nose-first  speed per turn: 86.4 17.4 0.0 m/s | stopped after 3 turns (6.9 s) | burned RETRO | ghost gap 0 m
