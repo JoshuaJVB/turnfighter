@@ -2,7 +2,9 @@
 
 Scramble: Battle of Britain's plan → simulate → replay loop, with Newtonian 6DoF ship physics instead of aircraft physics.
 
-Run: Claude preview config `turnfighter` (python http.server on 127.0.0.1:8796 serving this folder), then open http://localhost:8796.
+**▶ Play it in the browser: https://joshuajvb.github.io/turnfighter/** (mouse + keyboard; press H to hide the help box)
+
+Run locally: Claude preview config `turnfighter` (python http.server on 127.0.0.1:8796 serving this folder), then open http://localhost:8796.
 
 ## Files
 - `sim.js` — deterministic physics, ghost prediction, guns, turn resolution. The ghost runs the same `step()` as the real turn
