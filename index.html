@@ -70,6 +70,17 @@
   /* stick: Scramble "Cross of Control" */
   .cross { position:relative; width:190px; height:190px; cursor:grab; touch-action:none; overflow:hidden; background:radial-gradient(circle,#101924 0,#05080c 70%); border:1px solid #34445a; border-radius:6px; }
   .cross.small { width:130px; height:130px; }
+  /* RCS translation handle */
+  .rcs .field { position:absolute; left:50%; top:50%; width:92px; height:92px; transform:translate(-50%,-50%); border:1px solid #2a3646; border-radius:4px; }
+  .rcs .axh, .rcs .axv { position:absolute; background:#22303f; pointer-events:none; }
+  .rcs .axh { left:15px; right:15px; top:50%; height:1px; } .rcs .axv { top:15px; bottom:15px; left:50%; width:1px; }
+  .rcs .dirline { position:absolute; inset:0; pointer-events:none; overflow:visible; }
+  .rcs .dirline line { stroke:#9fd0ff; stroke-width:2; stroke-linecap:round; opacity:.7; }
+  .rcs .tee { position:absolute; left:50%; top:50%; pointer-events:none; overflow:visible; }
+  .rcs .tee rect { stroke:#8193a8; stroke-width:1; }
+  .rcs .tee.now rect { fill:#5c6b7d; } .rcs .tee.now { filter:drop-shadow(0 2px 2px #000a); }
+  .rcs .tee.last rect { fill:none; stroke:#000; stroke-width:2.5; } .rcs .tee.last { opacity:.8; }
+  .rcs.hot .tee.now rect { fill:#ffeb04; stroke:#fff6a0; }
   .cross .cap { position:absolute; font-size:9px; color:#5d6f85; letter-spacing:1px; pointer-events:none; white-space:nowrap; }
   .cross:active { cursor:grabbing; }
   .cross .xin { position:absolute; left:50%; top:50%; width:0; height:0; }
@@ -136,7 +147,7 @@
   <div class="ctl"><div class="lbl">Main</div><div class="throttle main" id="thrMain"></div><div class="val" id="vMain"></div></div>
   <div class="ctl"><div class="lbl">Retro</div><div class="throttle retro" id="thrRetro"></div><div class="val" id="vRetro"></div></div>
   <div class="sep"></div>
-  <div class="ctl"><div class="lbl">RCS — up / strafe</div><div class="cross small" id="rcsCross"></div><div class="val" id="vRcs"></div></div>
+  <div class="ctl"><div class="lbl">RCS — up / strafe</div><div class="cross small rcs" id="rcsCross"></div><div class="val" id="vRcs"></div></div>
   <div class="sep"></div>
   <div class="ctl"><div class="lbl">Stick — pitch / roll (pull back = nose up)</div><div class="cross" id="cross"></div><div class="val" id="vStick"></div></div>
   <div class="ctl"><div class="lbl">Pedals — yaw</div><div class="pedals" id="pedals"></div><div class="val" id="vYaw"></div></div>

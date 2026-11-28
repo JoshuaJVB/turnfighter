@@ -629,6 +629,43 @@ function buildCross(el, cfg = {}) {
     secY.style.top = `${(lastCmds?.[sel]?.[yKey] ?? 0) * CROSS.Y_TRAVEL * ys}px`;
   });
 }
+// RCS: a translation-controller handle (Apollo / Shuttle style) seen from behind: one T-shaped handle that SLIDES,
+// so its offset from centre is the direction you're sliding (x = strafe, up = vert +). A line from centre shows
+// that direction; a faint T marks last turn's setting. Same relative drag as the stick; double-click centres.
+function buildRcsHandle(el) {
+  const R = 46; // px of travel from centre to the edge of the field
+  const tee = (cls) => `<svg class="tee ${cls}" viewBox="-17 -17 34 34" width="34" height="34">
+      <rect x="-14" y="-12" width="28" height="8" rx="2.5"/><rect x="-3.5" y="-5" width="7" height="17" rx="2"/></svg>`;
+  el.innerHTML = `
+    <div class="field"></div><div class="axh"></div><div class="axv"></div>
+    <svg class="dirline" width="100%" height="100%"><line x1="50%" y1="50%" x2="50%" y2="50%"/></svg>
+    ${tee('last')}${tee('now')}
+    <div class="cap" style="top:3px;left:50%;transform:translateX(-50%)">UP</div><div class="cap" style="bottom:3px;left:50%;transform:translateX(-50%)">DOWN</div>
+    <div class="cap" style="left:4px;top:50%;transform:translateY(-160%)">LEFT</div><div class="cap" style="right:4px;top:50%;transform:translateY(-160%)">RIGHT</div>`;
+  const now = el.querySelector('.tee.now'), last = el.querySelector('.tee.last'), line = el.querySelector('.dirline line');
+  let drag = null;
+  const hi = (on) => el.classList.toggle('hot', on);
+  el.addEventListener('pointerenter', () => hi(true));
+  el.addEventListener('pointerleave', () => { if (!drag) hi(false); });
+  el.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); hi(true); });
+  el.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const gain = cam.focus === 'ghost' ? CROSS.GAIN_GHOST : CROSS.GAIN;
+    const dx = (e.clientX - drag.x) / (innerWidth / 2) * gain, dy = (e.clientY - drag.y) / (innerHeight / 2) * gain;
+    drag = { x: e.clientX, y: e.clientY };
+    cmd.strafe = clamp(cmd.strafe + dx, -1, 1); cmd.vert = clamp(cmd.vert - dy, -1, 1); // drag up = move up
+    onCmdChanged();
+  });
+  el.addEventListener('pointerup', () => { drag = null; if (!el.matches(':hover')) hi(false); });
+  el.addEventListener('dblclick', () => { cmd.strafe = 0; cmd.vert = 0; onCmdChanged(); });
+  const place = (svg, x, y) => { svg.style.transform = `translate(-50%, -50%) translate(${x * R}px, ${-y * R}px)`; };
+  listeners.push(() => {
+    place(now, cmd.strafe, cmd.vert);
+    const l = lastCmds?.[sel]; place(last, l?.strafe ?? 0, l?.vert ?? 0);
+    const cx = el.clientWidth / 2, cy = el.clientHeight / 2;
+    line.setAttribute('x1', cx); line.setAttribute('y1', cy); line.setAttribute('x2', cx + cmd.strafe * R); line.setAttribute('y2', cy - cmd.vert * R);
+  });
+}
 function buildPedals(el) {
   el.innerHTML = '<div class="yawbar"><i class="cmd"></i><i class="act" style="background:#ffffff80;width:4px;height:8px;top:-2px"></i></div>' +
     '<div class="pedal l"><div class="arm"></div><div class="plate"></div></div><div class="pedal r"><div class="arm"></div><div class="plate"></div></div>' +
@@ -661,7 +698,7 @@ buildVThrottle(document.getElementById('thrMain'), 'main', { min: 0, max: 1 });
 buildVThrottle(document.getElementById('thrRetro'), 'retro', { min: 0, max: 1 });
 buildCross(document.getElementById('cross'));
 // RCS: same cross, smaller; drag up = move up, sideways = strafe (replaces the two RCS sliders, user 2026-11-28)
-buildCross(document.getElementById('rcsCross'), { xKey: 'strafe', yKey: 'vert', yDown: false, scale: 0.18, caps: ['UP', 'DOWN', 'LEFT', 'RIGHT'] });
+buildRcsHandle(document.getElementById('rcsCross'));
 buildPedals(document.getElementById('pedals'));
 const pct = (x) => `${Math.round(x * 100)}%`;
 const sgn = (x) => (x > 0 ? '+' : '') + Math.round(x * 100);
