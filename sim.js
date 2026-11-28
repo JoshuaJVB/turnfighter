@@ -85,6 +85,22 @@ export const fwdOf = (q) => qrot(q, [0, 0, -1]);
 export const upOf = (q) => qrot(q, [0, 1, 0]);
 export const rightOf = (q) => qrot(q, [1, 0, 0]);
 
+// ---------- asteroids (static spheres) ----------
+// Set once per match by the game: [{ pos: [x,y,z], r }]. Part of the physics, so the ghost predicts collisions exactly.
+let ROCKS = [];
+export function setRocks(list) { ROCKS = (list ?? []).map((k) => ({ pos: [...k.pos], r: k.r })); }
+export const getRocks = () => ROCKS;
+export const ROCK = { RESTITUTION: 0.3, DMG_BASE: 1, DMG_PER_MS: 1 / 30 }; // heavy damage: 1 + impact speed / 30
+// Does the segment p -> p + d*t (t in 0..1) pass inside any rock? Returns the first rock or null.
+export function segmentRock(p, d) {
+  for (const k of ROCKS) {
+    const rp = sub(p, k.pos), dd = dot(d, d);
+    let u = dd > 0 ? -dot(rp, d) / dd : 0; u = Math.max(0, Math.min(1, u));
+    if (len(add(rp, scl(d, u))) <= k.r) return k;
+  }
+  return null;
+}
+
 // ---------- controls ----------
 // Commands are set once per turn and held for the whole turn (as in Scramble).
 export function neutralControls() {
@@ -136,7 +152,21 @@ export function step(s, cmd, dt = SCRAMBLE.DT) {
   const wl = len(w);
   let q = s.q;
   if (wl > 1e-9) q = qnorm(qmul(s.q, qFromAxisAngle(scl(w, 1 / wl), wl * dt)));
-  return { t: s.t + dt, pos, vel, q, ctl, hp: s.hp, wt: timers(s), ta: turretAngles(s), sc: s.sc ?? 0, type: s.type, id: s.id, team: s.team, name: s.name, acc, w };
+  // asteroids: bounce off (keep 30% of the approach speed) and take heavy damage: 1 + impact speed / 30
+  let p2 = pos, v2 = vel, hp = s.hp, rockHit = null;
+  for (const k of ROCKS) {
+    const d = sub(p2, k.pos), dist = len(d), minD = k.r + D.radius;
+    if (dist >= minD) continue;
+    const n = dist > 1e-6 ? scl(d, 1 / dist) : [0, 1, 0];
+    const vn = dot(v2, n);
+    if (vn < 0) {
+      const dmg = ROCK.DMG_BASE + -vn * ROCK.DMG_PER_MS;
+      v2 = sub(v2, scl(n, (1 + ROCK.RESTITUTION) * vn));
+      hp -= dmg; rockHit = { damage: dmg, speed: -vn, pos: add(k.pos, scl(n, k.r)) };
+    }
+    p2 = add(k.pos, scl(n, minD));
+  }
+  return { t: s.t + dt, pos: p2, vel: v2, q, ctl, hp, wt: timers(s), ta: turretAngles(s), sc: s.sc ?? 0, type: s.type, id: s.id, team: s.team, name: s.name, acc, w, rockHit };
 }
 
 // Predict `frames` states holding `cmd`. states[0] is the input state (like Scramble).
@@ -224,6 +254,7 @@ export function resolveTurn(world, cmds) {
     const next = ships.map((s) => {
       const c = s.hp > 0 ? (cmds[s.id] ?? neutralControls()) : neutralControls();
       const n = step(s, c); if (s.hp <= 0) n.hp = 0;
+      if (n.rockHit && s.hp > 0) events.push({ frame: i, type: 'rock', on: s.id, damage: n.rockHit.damage, pos: n.rockHit.pos });
       defOf(s).mounts.forEach((mount, k) => {
         const w = WEAPONS[mount.weapon];
         n.wt[k] = Math.max(0, n.wt[k] - dt);
@@ -237,7 +268,7 @@ export function resolveTurn(world, cmds) {
           if (tgt) {
             const [taz, tel] = turretAzEl(n, mount, tgt.pos);
             const daz = taz - az, del = tel - el;
-            trigger = Math.hypot(daz, del) < mount.fireError && len(sub(tgt.pos, tp)) <= weaponReach(w);
+            trigger = Math.hypot(daz, del) < mount.fireError && len(sub(tgt.pos, tp)) <= weaponReach(w) && !segmentRock(tp, sub(tgt.pos, tp));
             const azRate = mount.azRate * (trigger ? mount.azRateFiring ?? 1 : 1), elRate = mount.elRate * (trigger ? mount.elRateFiring ?? 1 : 1);
             az += Math.sign(daz) * Math.min(Math.abs(daz), azRate * dt);
             el += Math.sign(del) * Math.min(Math.abs(del), elRate * dt);
@@ -255,6 +286,9 @@ export function resolveTurn(world, cmds) {
     });
     const keep = [];
     for (const b of bullets) {
+      const hitRock = ROCKS.length ? segmentRock(b.pos, scl(b.vel, dt)) : null;
+      if (hitRock && b.kind !== 'flak') { events.push({ frame: i, type: 'rockhit', pos: [...b.pos] }); continue; }
+      if (hitRock && b.kind === 'flak') { flakBurst(b, next, i, events); continue; }
       if (b.kind === 'flak') {
         // proximity fuse: burst once an enemy is inside fuse range, or at the end of the shell's life
         const near = next.some((t) => t.team !== b.team && t.hp > 0 && len(sub(t.pos, b.pos)) <= b.fuse);

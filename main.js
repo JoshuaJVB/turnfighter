@@ -5,6 +5,7 @@ import { SCENARIOS } from './data/scenarios.js';
 import { buildMatch, APPROACHES, DISTANCES } from './spawn.js';
 import { evaluate } from './objectives.js';
 import { createFx } from './fx.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // ---------------- palette (Scramble StreamingAssets/Config/Palette*.txt) ----------------
 const PAL = {
@@ -72,21 +73,36 @@ let sSeed = 7; const srnd = () => { sSeed = (sSeed * 16807) % 2147483647; return
   const sunDisc = new THREE.Mesh(new THREE.SphereGeometry(1400, 24, 12), new THREE.MeshBasicMaterial({ color: 0xfff4d6 }));
   sunDisc.position.copy(sunDir.clone().multiplyScalar(85000)); scene.add(sunDisc);
 }
-// asteroids (scenery only — no collision in this PoC)
-const rocks = [];
-{
-  const mat = new THREE.MeshStandardMaterial({ color: 0x6b645c, roughness: 0.95, flatShading: true });
-  for (let i = 0; i < 38; i++) {
-    const geo = new THREE.IcosahedronGeometry(1, 1);
-    const pa = geo.attributes.position;
-    for (let k = 0; k < pa.count; k++) { const f = 0.75 + srnd() * 0.5; pa.setXYZ(k, pa.getX(k) * f, pa.getY(k) * f * 0.8, pa.getZ(k) * f); }
-    geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, mat);
-    let p;
-    do { p = new THREE.Vector3((srnd() * 2 - 1) * 1400, (srnd() * 2 - 1) * 500, (srnd() * 2 - 1) * 1400); } while (p.length() > 1450 || p.distanceTo(new THREE.Vector3(0, 0, 0)) < 300 || p.distanceTo(new THREE.Vector3(600, 150, -900)) < 250);
-    m.position.copy(p); const s = 8 + srnd() * srnd() * 70; m.scale.set(s, s, s);
-    m.rotation.set(srnd() * 6, srnd() * 6, srnd() * 6); scene.add(m); rocks.push(m);
-  }
+// asteroids: the Sosnowski "Asteroids Pack (rocky)" (CC-BY, models/CREDITS.md), web copy. Ten rock shapes, each
+// centred and scaled to unit radius, drawn as one InstancedMesh per shape. Positions / sizes come from the match
+// (spawn.js) and the same list is handed to the physics (S.setRocks), so what you see is what you hit.
+const ROCK_VIS = 1 / 0.9;   // draw rocks a bit larger than their collision sphere (the mesh is lumpy, the sphere isn't)
+let rockShapes = null, rockMeshes = [];
+new GLTFLoader().load('models/asteroids_rocky.glb', (gltf) => {
+  const shapes = [];
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const g = o.geometry.clone(); g.computeBoundingSphere();
+    const c = g.boundingSphere.center, r = g.boundingSphere.radius;
+    g.translate(-c.x, -c.y, -c.z); g.scale(1 / r, 1 / r, 1 / r); g.computeBoundingSphere();
+    const m = o.material.clone(); m.side = THREE.FrontSide;
+    shapes.push({ geo: g, mat: m });
+  });
+  rockShapes = shapes; console.log(`[rocks] loaded ${shapes.length} rock shapes`);
+  if (world) drawRocks(matchInfo?.rocks ?? []);
+}, undefined, (e) => console.warn('[rocks] model failed to load', e));
+function drawRocks(list) {
+  for (const m of rockMeshes) { scene.remove(m); m.dispose(); }
+  rockMeshes = [];
+  if (!rockShapes || !list.length) return;
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler();
+  rockShapes.forEach((sh, k) => {
+    const mine = list.filter((r) => r.shape % rockShapes.length === k);
+    if (!mine.length) return;
+    const im = new THREE.InstancedMesh(sh.geo, sh.mat, mine.length);
+    mine.forEach((r, i) => { Q.setFromEuler(E.set(...r.rot)); M.compose(v(r.pos), Q, new THREE.Vector3().setScalar(r.r * ROCK_VIS)); im.setMatrixAt(i, M); });
+    im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); scene.add(im); rockMeshes.push(im);
+  });
 }
 // reference plane (height sticks land on it) + arena bounds
 {
@@ -312,7 +328,7 @@ function noseWeapon(ship) { const m = ship && S.defOf(ship).mounts.find((x) => x
 const URLP = new URLSearchParams(location.search);
 let scenarioKey = SCENARIOS[URLP.get('scenario')] ? URLP.get('scenario') : 'instant3v3';
 // approach: 'random' or a key of APPROACHES; distance: near / medium / far; seed: any string (same seed = same start)
-const match = { approach: URLP.get('approach') || 'random', distance: URLP.get('distance') || 'medium', seed: URLP.get('seed') || null };
+const match = { approach: URLP.get('approach') || 'random', distance: URLP.get('distance') || 'medium', seed: URLP.get('seed') || null, rocks: URLP.get('rocks') !== '0' };
 let matchInfo = null;                     // what spawn.js actually built (approach chosen, seed, start list)
 let exits = {}, escaped = [];            // bomber exit points (from the scenario) and ships that got out
 const ESCAPE_RADIUS = 200;               // m from its exit point: the bomber has escaped and leaves the fight
@@ -342,10 +358,11 @@ function targetShip(id = sel) {
 function newGame() {
   clearViews();
   const seed = match.seed ?? String(Math.floor(Math.random() * 1e9));
-  matchInfo = buildMatch(SCENARIOS[scenarioKey], { approach: match.approach, distance: match.distance, seed });
+  matchInfo = buildMatch(SCENARIOS[scenarioKey], { approach: match.approach, distance: match.distance, seed, rocks: match.rocks });
+  S.setRocks(matchInfo.rocks); drawRocks(matchInfo.rocks);
   world = buildWorld(matchInfo.ships);
   exits = Object.fromEntries(matchInfo.ships.filter((e) => e.exit).map((e) => [e.id, e.exit])); escaped = [];
-  console.log(`[match] ${scenarioKey}, approach ${matchInfo.approach}, distance ${match.distance}, seed ${seed}`);
+  console.log(`[match] ${scenarioKey}, approach ${matchInfo.approach}, distance ${match.distance}, seed ${seed}, rocks ${matchInfo.rocks.length}`);
   world.ships.forEach(makeView);
   cmds = {}; lastCmds = {}; targets = {}; aiTargets = {};
   for (const s of world.ships) { lastCmds[s.id] = { ...S.neutralControls(), main: 0.3 }; if (commandable(s)) cmds[s.id] = { ...lastCmds[s.id] }; }
@@ -387,7 +404,9 @@ function recomputePlan() {
     minErr = Math.min(minErr, err);
     if (err < 2.5) { if (winStart === null) winStart = i; winEnd = i; }
   }
-  plan = { ghost, foeProj, g, fg, winStart, winEnd, minErr, movingIndex: plan?.movingIndex ?? 0 };
+  const rk = ghost.findIndex((st) => st.rockHit);
+  const rockHit = rk > 0 ? { frame: rk, ...ghost[rk].rockHit } : null;
+  plan = { ghost, foeProj, g, fg, winStart, winEnd, minErr, rockHit, movingIndex: plan?.movingIndex ?? 0 };
   drawPlans();
 }
 function drawPlans() {
@@ -928,6 +947,8 @@ function drawHud(states, a, b) {
     marker('retro', 'retro', '⊗', v(S.add(a.pos, S.scl(S.norm(a.vel), -2000))));
   } else { hideMarker('pro'); hideMarker('retro'); }
   marker('nose', 'nose', '+', v(S.add(a.pos, S.scl(S.fwdOf(a.q), 2000))));
+  if (phase === 'planning' && plan?.rockHit && !gameOver) marker('rockwarn', 'foe', `<span style="font-size:12px">⚠ ROCK −${plan.rockHit.damage.toFixed(1)} HP</span>`, v(plan.rockHit.pos), { clampEdge: true, edgeLabel: `⚠ ROCK IMPACT −${plan.rockHit.damage.toFixed(1)} HP` });
+  else hideMarker('rockwarn');
   if (phase === 'planning' && plan && !gameOver) {
     marker('ghostEnd', 'you', `<span style="font-size:10px">${a.name} +2.3s</span>`, v(plan.g.pos).add(new THREE.Vector3(0, 9, 0)));
     if (plan.fg && b) marker('foeEnd', 'foe', `<span style="font-size:10px">${b.name} +2.3s?</span>`, v(plan.fg.pos).add(new THREE.Vector3(0, -12, 0))); else hideMarker('foeEnd');
@@ -957,6 +978,7 @@ function drawInfo(a, b) {
     h += row('Best aim error', plan.minErr >= 180 ? 'out of range all turn' : `${plan.minErr.toFixed(1)}°`, plan.minErr < 2.5 ? 'good' : '');
     h += row('End range', `${S.len(S.sub(plan.fg.pos, plan.g.pos)).toFixed(0)} m`);
     h += row('End speed', `${S.len(plan.g.vel).toFixed(1)} m/s`);
+    if (plan.rockHit) h += row('ROCK IMPACT', `at ${(plan.rockHit.frame * S.SCRAMBLE.DT).toFixed(1)} s, −${plan.rockHit.damage.toFixed(1)} HP`, 'bad');
     if (lastResult) h += row('Last ghost error', `${lastResult.gap.toFixed(3)} m`);
   }
   const fromC = S.len(a.pos);
@@ -1076,11 +1098,12 @@ function showMenu() {
   el.innerHTML = `<div class="mbox"><div class="mtitle">TURNFIGHTER</div><div class="msub">pick a mission</div>
     <div class="mcards">${Object.entries(SCENARIOS).map(([k, sc]) => `<button class="mcard ${k === scenarioKey ? 'on' : ''}" data-k="${k}"><b>${sc.name}</b><span>${sc.blurb}</span></button>`).join('')}</div>
     <div class="mopts"><label>Approach <select id="mApproach"><option value="random">Random</option>${opt(APPROACHES, match.approach)}</select></label>
-    <label>Distance <select id="mDistance">${opt(DISTANCES, match.distance)}</select></label></div>
+    <label>Distance <select id="mDistance">${opt(DISTANCES, match.distance)}</select></label>
+    <label><input type="checkbox" id="mRocks" ${match.rocks ? 'checked' : ''}> Asteroid cover</label></div>
     <button class="go" id="mStart">START</button></div>`;
   el.querySelectorAll('.mcard').forEach((b) => b.onclick = () => { scenarioKey = b.dataset.k; el.querySelectorAll('.mcard').forEach((x) => x.classList.toggle('on', x === b)); });
   el.querySelector('#mStart').onclick = () => {
-    match.approach = el.querySelector('#mApproach').value; match.distance = el.querySelector('#mDistance').value; match.seed = null;
+    match.approach = el.querySelector('#mApproach').value; match.distance = el.querySelector('#mDistance').value; match.rocks = el.querySelector('#mRocks').checked; match.seed = null;
     el.style.display = 'none'; newGame();
   };
   el.style.display = 'flex';
@@ -1092,4 +1115,4 @@ if (!URLP.get('scenario')) showMenu(); // straight into a match only from a deep
 cam.snapQ = true;
 requestAnimationFrame(frame);
 // debug handle for automated checks
-window.__tf = { get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, startMatchReplay, exitMatchReplay, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };
+window.__tf = { get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };

@@ -49,7 +49,7 @@ function approachGeometry(type, D, r) {
 //  - an 'escort' group flies 200 m above its side's bombers (Scramble ESCORT_ALTITUDE_ABOVE_BOMBERS)
 //  - bombers get an exit point straight ahead, far enough to cross the arena (BOMBER_RUN m from their start)
 const BOMBER_RUN = 2600;
-export function buildMatch(scenario, { approach = 'random', distance = 'medium', seed = 1 } = {}) {
+export function buildMatch(scenario, { approach = 'random', distance = 'medium', seed = 1, rocks = true } = {}) {
   const r = rng(hashStr(String(seed)));
   const types = Object.keys(APPROACHES);
   const ap = approach === 'random' ? types[Math.floor(r() * types.length)] : approach;
@@ -88,5 +88,31 @@ export function buildMatch(scenario, { approach = 'random', distance = 'medium',
       });
     }
   }
-  return { ships, approach: ap, distance, seed, D };
+  return { ships, approach: ap, distance, seed, D, rocks: rocks ? placeRocks(ships, rng(hashStr(String(seed) + ':rocks'))) : [] };
+}
+
+// Asteroid clusters: 4-6 clusters of 4-9 rocks inside the arena (1.3 km of the centre). Rocks keep clear of every
+// ship's start (and the first 300 m ahead of it) and of the bombers' straight runs to their exits.
+// r = collision radius (m); visual size is drawn a bit larger (see main.js). shape = which of the 10 rock meshes.
+export const ROCK_SHAPES = 10;
+function placeRocks(ships, r) {
+  const rocks = [];
+  const segDist = (p, a, b) => { const ab = S.sub(b, a), t = Math.max(0, Math.min(1, S.dot(S.sub(p, a), ab) / S.dot(ab, ab))); return S.len(S.sub(p, S.add(a, S.scl(ab, t)))); };
+  const clear = (pos, rad) => ships.every((e) => S.len(S.sub(pos, e.pos)) > rad + 160 && segDist(pos, e.pos, S.add(e.pos, S.scl(e.fwd, 300))) > rad + 60
+    && (!e.exit || segDist(pos, e.pos, e.exit) > rad + 90)) && rocks.every((k) => S.len(S.sub(pos, k.pos)) > rad + k.r + 6);
+  const inBall = (R) => { for (;;) { const p = [r() * 2 - 1, r() * 2 - 1, r() * 2 - 1]; if (S.len(p) <= 1) return S.scl(p, R); } };
+  const nClusters = 4 + Math.floor(r() * 3);
+  for (let c = 0; c < nClusters; c++) {
+    const centre = inBall(1300), spread = 70 + r() * 150, n = 4 + Math.floor(r() * 6);
+    for (let i = 0; i < n; i++) {
+      const rad = 10 + Math.pow(r(), 2.2) * 75;                 // mostly small, a few big ones
+      for (let tries = 0; tries < 12; tries++) {
+        const pos = S.add(centre, inBall(spread));
+        if (S.len(pos) > 1400 || !clear(pos, rad)) continue;
+        rocks.push({ pos, r: rad, shape: Math.floor(r() * ROCK_SHAPES), rot: [r() * 6.283, r() * 6.283, r() * 6.283] });
+        break;
+      }
+    }
+  }
+  return rocks;
 }

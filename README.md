@@ -56,5 +56,14 @@ Roster flags "no new orders" (Scramble AircraftHasInteractedWarning; widened fro
 Enemies: ai.js planShip per ship, keeps its target, avoids every hostile gun line and spaces out from wingmen.
 No friendly fire. Single-ship version kept as main.single-ship.bak.js.
 
+## Effects, asteroids, replay (slice 2, steps 4 + 6)
+- `fx.js`: NFC-style tracers / flak capsules / flak bursts / hit sparks from Nebulous textures (fx/).
+- Asteroids: `models/asteroids_rocky.glb` (Sosnowski pack, CC-BY, see models/CREDITS.md; web copy by tools/web_glb.py),
+  clusters placed per match by spawn.js, drawn as InstancedMesh per rock shape. In the physics (sim.js `setRocks`):
+  ships bounce and take 1 + impact speed / 30 damage, rounds stop, flak bursts, turrets need line of sight, the ghost
+  predicts impacts (warning on screen), the AI avoids them. Menu toggle "Asteroid cover"; link `rocks=0`.
+- Full-match replay from the result screen; click any control readout to type an exact value.
+- index.html gives our own modules a fresh `?v=` per page load so a browser never mixes old and new files.
+
 ## Not in it
 Asteroid collision, fuel / heat, sensors / fog of war, friendly fire, sound, confirm-before-commit screen.

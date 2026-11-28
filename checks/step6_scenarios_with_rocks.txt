@@ -1,0 +1,12 @@
+instant3v3 s1 bounced   -> unfinished after 45 turns: YOUR SQUADRON WAS DESTROYED | Your ships 3 · enemy 1 | rocks 21, ship-rock impacts 0, slowest AI turn 113 ms
+instant3v3 s2 merge     -> unfinished after 45 turns: YOUR SQUADRON WAS DESTROYED | Your ships 2 · enemy 2 | rocks 27, ship-rock impacts 0, slowest AI turn 133 ms
+instant3v3 s3 crossing  -> unfinished after 45 turns: YOUR SQUADRON WAS DESTROYED | Your ships 1 · enemy 2 | rocks 26, ship-rock impacts 0, slowest AI turn 114 ms
+instant3v3 s4 bounced   -> unfinished after 45 turns: YOUR SQUADRON WAS DESTROYED | Your ships 2 · enemy 2 | rocks 30, ship-rock impacts 1, slowest AI turn 127 ms
+intercept  s1 bounced   -> LOSS after 17 turns: THE BOMBERS GOT THROUGH | Bombers destroyed 0 / 2 (need 1) · escaped 2 | rocks 23, ship-rock impacts 0, slowest AI turn 100 ms
+intercept  s2 merge     -> WIN  after 17 turns: INTERCEPT SUCCESSFUL | Bombers destroyed 2 / 2 (need 1) · escaped 0 | rocks 27, ship-rock impacts 0, slowest AI turn 100 ms
+intercept  s3 crossing  -> LOSS after 12 turns: YOUR FIGHTERS WERE DESTROYED | Bombers destroyed 0 / 2 (need 1) · escaped 0 | rocks 26, ship-rock impacts 1, slowest AI turn 98 ms
+intercept  s4 bounced   -> WIN  after 17 turns: INTERCEPT SUCCESSFUL | Bombers destroyed 1 / 2 (need 1) · escaped 1 | rocks 30, ship-rock impacts 0, slowest AI turn 108 ms
+escort     s1 bounced   -> WIN  after 18 turns: ESCORT SUCCESSFUL | Bombers out 2 / 2 (need 1) · lost 0 | rocks 21, ship-rock impacts 0, slowest AI turn 143 ms
+escort     s2 merge     -> WIN  after 18 turns: ESCORT SUCCESSFUL | Bombers out 1 / 2 (need 1) · lost 1 | rocks 27, ship-rock impacts 0, slowest AI turn 145 ms
+escort     s3 crossing  -> WIN  after 18 turns: ESCORT SUCCESSFUL | Bombers out 1 / 2 (need 1) · lost 1 | rocks 26, ship-rock impacts 0, slowest AI turn 132 ms
+escort     s4 bounced   -> WIN  after 18 turns: ESCORT SUCCESSFUL | Bombers out 1 / 2 (need 1) · lost 1 | rocks 30, ship-rock impacts 0, slowest AI turn 153 ms

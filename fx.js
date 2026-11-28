@@ -73,8 +73,9 @@ export function createFx(scene, camera) {
   function spawn(ev) {
     if (!ev) return;
     if (ev.type === 'burst') burst(ev.pos);
-    else if (ev.type === 'hit' && !ev.flak) hit(ev.pos);   // flak damage already has its burst
-    else if (ev.type === 'hit' && ev.flak) hit(ev.pos);
+    else if (ev.type === 'hit') hit(ev.pos);
+    else if (ev.type === 'rock') { hit(ev.pos); live.push(sparks(ev.pos, 30, 60, 1.0, 0xd8c8b0, 0.08)); } // ship strikes rock
+    else if (ev.type === 'rockhit') live.push(sparks(ev.pos, 5, 40, 0.35, 0xffe0b0, 0.04));             // round chips rock
   }
   function update(dt) {
     for (let i = live.length - 1; i >= 0; i--) {

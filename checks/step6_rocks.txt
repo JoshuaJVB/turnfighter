@@ -1,0 +1,12 @@
+head-on 50 m/s: 1 impact, damage 2.67 (expect 1 + 50/30 = 2.67), hp after 0.33, velocity after 0.0,0.0,15.0 (expect +15 back), gap to rock surface 27.3 m (>= 0)
+glancing: 1 impact(s), damage 1.86, speed kept 54.8 m/s of 60.8
+  turn 1: ghost hp 3.00, real hp 3.00, gap 0.00 m
+  turn 2: ghost hp 3.00, real hp 3.00, gap 0.00 m
+  turn 3: ghost hp 3.00, real hp 3.00, gap 0.00 m
+  turn 4: ghost hp 0.91, real hp 0.91, gap 0.00 m
+ghost vs real with a rock in the way: max gap while alive 0 m, rock impacts 1
+gun at a target behind a rock: hits 0, rounds stopped by rock 15
+gun at a target behind NO rock: hits 3, rounds stopped by rock 0
+bomber turrets, target straight behind a rock: shells fired 0
+bomber turrets, target straight behind with NO rock: shells fired 6
+determinism with rocks: identical = true

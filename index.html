@@ -181,7 +181,16 @@
   </div>
 </div>
 
-<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
-<script type="module" src="./main.js"></script>
+<script>
+  // Our own modules get a fresh ?v= on every page load, so a browser can never mix a new main.js with an old
+  // sim.js after an update (GitHub Pages caches files for 10 minutes). three.js and the models still cache.
+  (function () {
+    var v = Date.now(), own = ['main', 'sim', 'ai', 'spawn', 'objectives', 'fx', 'data/ships', 'data/weapons', 'data/scenarios'];
+    var map = { imports: { three: './vendor/three.module.js', 'three/addons/': './vendor/jsm/' } };
+    own.forEach(function (m) { map.imports['./' + m + '.js'] = './' + m + '.js?v=' + v; });
+    document.write('<script type="importmap">' + JSON.stringify(map) + '<\/script>');
+    document.write('<script type="module" src="./main.js?v=' + v + '"><\/script>');
+  })();
+</script>
 </body>
 </html>

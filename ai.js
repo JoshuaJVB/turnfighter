@@ -39,9 +39,16 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
   const checkFrames = [38, 77, S.FRAMES_PER_TURN];
   const bestRange = 450;
 
+  const rocks = S.getRocks();
   function score(cmd) {
     const path = S.predict(me, cmd);
     let sc = 0;
+    // asteroids: the prediction includes collisions, so any planned impact is very expensive; also keep some room
+    for (let i = 1; i < path.length; i++) if (path[i].rockHit) sc -= 400 * path[i].rockHit.damage;
+    for (const fi of [38, 77, S.FRAMES_PER_TURN]) for (const k of rocks) {
+      const gap = S.len(S.sub(path[fi].pos, k.pos)) - k.r - 60;
+      if (gap < 0) sc += gap * 2;
+    }
     for (const fi of checkFrames) {
       const e = path[fi], p = tPath[fi];
       const L = S.leadPoint(e, p);
@@ -104,7 +111,13 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
 const BOMBER_CRUISE = 60; // m/s, placeholder
 export function planBomber(me, exit) {
   if (!exit) return { cmd: { ...S.neutralControls() }, targetId: null };
-  const dir = S.norm(S.sub(exit, me.pos));
+  let dir = S.norm(S.sub(exit, me.pos));
+  for (const k of S.getRocks()) { // steer around a rock that sits on the way within 600 m
+    const to = S.sub(k.pos, me.pos), along = S.dot(to, dir);
+    if (along <= 0 || along > 600) continue;
+    const off = S.sub(to, S.scl(dir, along)), miss = S.len(off), need = k.r + S.defOf(me).radius + 40;
+    if (miss < need) dir = S.norm(S.sub(dir, S.scl(miss > 1e-3 ? S.scl(off, 1 / miss) : [0, 1, 0], (need - miss) / along)));
+  }
   const dv = S.sub(S.scl(dir, BOMBER_CRUISE), me.vel), need = S.len(dv);
   if (need < 3) return { cmd: { ...aimCommand(me, dir, S.neutralControls()), roll: 0 }, targetId: null };
   const facing = S.dot(S.fwdOf(me.q), S.norm(dv)); // only burn once the nose is roughly along the correction
