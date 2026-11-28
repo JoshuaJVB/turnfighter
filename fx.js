@@ -14,11 +14,11 @@ const LEN = { gun: 16, pellets: 7, flak: 9 };      // streak length in metres
 const WID = { gun: 1.1, pellets: 0.8, flak: 2.6 }; // streak width in metres
 const MAX = 900;
 
-// Gun-round styles (flak is unaffected): 'dot' = the original 3 px points, 'streak' = NFC ray streaks,
+// Gun-round styles (flak is unaffected): 'dot' = the original 3 px points (default), 'streak' = NFC ray streaks,
 // 'head' = a small bright slug with a short faint tail. Pick with fx.setGunStyle() or ?guns=dot|streak|head.
 export const GUN_STYLES = ['dot', 'streak', 'head'];
 export function createFx(scene, camera) {
-  let gunStyle = 'streak';
+  let gunStyle = 'dot'; // user 2026-11-28: streak and head were near invisible on fighters; dots for now
   // style 'dot': screen-space points, as before the effects pass
   const mkPts = (color) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX * 3), 3)); g.setDrawRange(0, 0);
     const p = new THREE.Points(g, new THREE.PointsMaterial({ color, size: 3, sizeAttenuation: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); p.frustumCulled = false; scene.add(p); return p; };
