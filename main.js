@@ -728,13 +728,36 @@ const sgn = (x) => (x > 0 ? '+' : '') + Math.round(x * 100);
 function syncControls(actual) {
   actual = actual || selShip()?.ctl || S.neutralControls();
   listeners.forEach((f) => f(actual));
-  document.getElementById('vMain').textContent = pct(cmd.main);
-  document.getElementById('vRetro').textContent = pct(cmd.retro);
-  document.getElementById('vRcs').textContent = `up ${sgn(cmd.vert)}   right ${sgn(cmd.strafe)}`;
-  document.getElementById('vStick').textContent = `pitch ${sgn(cmd.pitch)}   roll ${sgn(cmd.roll)}`;
-  document.getElementById('vYaw').textContent = sgn(cmd.yaw);
+  setReadout('vMain', numSpan('main'));
+  setReadout('vRetro', numSpan('retro'));
+  setReadout('vRcs', `up ${numSpan('vert')}   right ${numSpan('strafe')}`);
+  setReadout('vStick', `pitch ${numSpan('pitch')}   roll ${numSpan('roll')}`);
+  setReadout('vYaw', numSpan('yaw'));
   const bg = document.getElementById('btnGuns'); bg.textContent = cmd.fire ? 'GUNS: FIRE' : 'GUNS: HOLD'; bg.classList.toggle('on', cmd.fire);
 }
+// ---- typed values: click a readout number, type a percentage (decimals OK), Enter / click away applies, Esc cancels ----
+const NUM_RANGE = { main: [0, 100], retro: [0, 100], vert: [-100, 100], strafe: [-100, 100], pitch: [-100, 100], roll: [-100, 100], yaw: [-100, 100] };
+const fmtPct = (v) => { const r = Math.round(v * 10) / 10; return Number.isInteger(r) ? String(r) : r.toFixed(1); };
+function numSpan(key) {
+  const v = cmd[key] * 100, unsigned = NUM_RANGE[key][0] === 0;
+  return `<span class="num" data-k="${key}" title="Click to type an exact value">${unsigned ? fmtPct(v) + '%' : (v > 0 ? '+' : '') + fmtPct(v)}</span>`;
+}
+function setReadout(id, html) { const el = document.getElementById(id); if (!el.querySelector('input')) el.innerHTML = html; }
+document.getElementById('cockpit').addEventListener('click', (e) => {
+  const span = e.target.closest('.num'); if (!span || phase !== 'planning' || gameOver) return;
+  const key = span.dataset.k, [lo, hi] = NUM_RANGE[key];
+  const inp = document.createElement('input'); inp.className = 'numin'; inp.type = 'text'; inp.inputMode = 'decimal';
+  inp.value = fmtPct(cmd[key] * 100); span.replaceWith(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = (apply) => {
+    if (done) return; done = true;
+    const v = parseFloat(inp.value.replace('%', '').replace('+', ''));
+    if (apply && isFinite(v)) { cmd[key] = Math.max(lo, Math.min(hi, v)) / 100; }
+    inp.remove(); onCmdChanged(); syncControls();
+  };
+  inp.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') finish(true); else if (ev.key === 'Escape') finish(false); });
+  inp.addEventListener('blur', () => finish(true));
+});
 document.getElementById('btnGuns').onclick = () => { cmd.fire = !cmd.fire; onCmdChanged(); };
 document.getElementById('btnZero').onclick = () => zeroControls();
 document.getElementById('btnZeroThr').onclick = () => zeroThrottles();
@@ -916,7 +939,7 @@ function applyHeldKeys(dt) {
   cmd.pitch = clamp(cmd.pitch, -1, 1); cmd.roll = clamp(cmd.roll, -1, 1); cmd.yaw = clamp(cmd.yaw, -1, 1); onCmdChanged();
 }
 addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'SELECT') return;
+  if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return; // typing a value: no hotkeys
   const k = e.key.toLowerCase();
   const nudge = (key, d, lo = -1, hi = 1) => { cmd[key] = clamp(Math.round((cmd[key] + d) * 100) / 100, lo, hi); onCmdChanged(); };
   if (k === ' ' || k === 'enter') { e.preventDefault(); commitTurn(); }
