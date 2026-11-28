@@ -15,18 +15,18 @@ B.mounts = B.mounts.map((m) => ({ ...m, azRate: m.azRate * mult, elRate: m.elRat
 if (process.env.FLAK) for (const kv of process.env.FLAK.split(',')) { const [k, v] = kv.split('='); S.WEAPONS.flak[k] = isNaN(+v) ? v : +v; }
 const sc = SCENARIOS.intercept, exits = Object.fromEntries(sc.ships.filter((e) => e.exit).map((e) => [e.id, e.exit]));
 let world = { ships: sc.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.id })), bullets: [] };
-const last = {}, tg = {}; let shells = 0, flakOnA = 0, bursts = 0, bomberDeath = {}, escaped = [];
+const last = {}, tg = {}; let burstsThatHit = 0, shells = 0, flakOnA = 0, bursts = 0, bomberDeath = {}, escaped = [];
 for (let t = 0; t < 30; t++) {
   const cmds = {}, live = (tm) => world.ships.filter((s) => s.team === tm && s.hp > 0);
   for (const me of live('a').concat(live('b'))) { const r = planShip(me, live(me.team === 'a' ? 'b' : 'a'), live(me.team).filter((x) => x.id !== me.id), last, { targetId: tg[me.id], exit: exits[me.id] }); cmds[me.id] = r.cmd; tg[me.id] = r.targetId; }
   const before = world.ships.reduce((a, s) => a + (s.sc ?? 0) * (s.type === 'bomber'), 0);
   const r = S.resolveTurn(world, cmds);
   shells += r.world.ships.reduce((a, s) => a + (s.sc ?? 0) * (s.type === 'bomber'), 0) - before;
-  for (const e of r.events) { if (e.type === 'burst') bursts++; if (e.type === 'hit' && e.flak && e.on.startsWith('a')) flakOnA += e.damage; }
+  for (const e of r.events) { if (e.type === 'burst') { bursts++; if (e.hits.length) burstsThatHit = (burstsThatHit ?? 0) + 1; } if (e.type === 'hit' && e.flak && e.on.startsWith('a')) flakOnA += e.damage; }
   world = r.world; Object.assign(last, cmds);
   for (const s of world.ships) if (s.type === 'bomber' && s.hp <= 0 && !bomberDeath[s.id]) bomberDeath[s.id] = t + 1;
   for (const s of [...world.ships]) if (s.hp > 0 && exits[s.id] && S.len(S.sub(s.pos, exits[s.id])) <= 200) { escaped.push(s.id); world.ships = world.ships.filter((x) => x.id !== s.id); }
   if (!live('a').length || !live('b').length) break;
 }
 const pl = world.ships.filter((s) => s.team === 'a').map((s) => `${s.id}:${Math.max(0, s.hp).toFixed(1)}`).join(' ');
-console.log(`${arcs.padEnd(8)} rates x${String(mult).padEnd(3)} | shells ${String(shells).padStart(4)} bursts ${String(bursts).padStart(4)} | flak dmg on your ships ${flakOnA.toFixed(2).padStart(5)} | bombers died ${JSON.stringify(bomberDeath)} escaped [${escaped}] | your hp ${pl}`);
+console.log(`${arcs.padEnd(8)} rates x${String(mult).padEnd(3)} | shells ${String(shells).padStart(4)} bursts ${String(bursts).padStart(4)} (damaging ${burstsThatHit}) | flak dmg on your ships ${flakOnA.toFixed(2).padStart(5)} | bombers died ${JSON.stringify(bomberDeath)} escaped [${escaped}] | your hp ${pl}`);
