@@ -1,6 +1,7 @@
 # Slice 2 — ships, weapons, scenarios, asteroid cover
 
-Status: APPROVED 2026-11-28. Steps 1-3 DONE (commits on main); play-test pending before step 4.
+Status: APPROVED 2026-11-28. Steps 1-3 DONE and play-tested by the user (happy; flak is deadly but beatable by
+maneuvering). Also done since: range-set flak fuse, shotgun pellets fly on, continuous pedals, RCS T-handle. Next: step 4.
 Decisions taken with the user's approval of the plan: flak aims Scramble-style (where you are now); asteroid hits = heavy damage.
 Change from the plan, measured: Scramble's aft-only turret arcs and 5-10 deg/s slew never got a shot at 6DoF fighters
 (sweep_turrets.mjs: 7 shells, 0 damage per intercept), so bomber turrets cover full hemispheres at Scramble's rates x4.
