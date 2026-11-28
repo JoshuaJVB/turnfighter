@@ -245,7 +245,7 @@ export function resolveTurn(world, cmds) {
             el = Math.max(mount.elMin, Math.min(mount.elMax, el));
           }
           n.ta[k] = [az, el];
-          if (trigger && n.wt[k] <= 0) { fireRound(n, mount, w, turretPos(n, mount), turretDir(n, mount, az, el), bullets); n.wt[k] = 1 / w.rate; }
+          if (trigger && n.wt[k] <= 0) { fireRound(n, mount, w, turretPos(n, mount), turretDir(n, mount, az, el), bullets, len(sub(tgt.pos, turretPos(n, mount)))); n.wt[k] = 1 / w.rate; }
         } else if (c.fire && n.wt[k] <= 0) {
           fireRound(n, mount, w, add(n.pos, qrot(n.q, mount.at)), fwdOf(n.q), bullets);
           n.wt[k] = 1 / w.rate;
@@ -259,7 +259,7 @@ export function resolveTurn(world, cmds) {
         // proximity fuse: burst once an enemy is inside fuse range, or at the end of the shell's life
         const near = next.some((t) => t.team !== b.team && t.hp > 0 && len(sub(t.pos, b.pos)) <= b.fuse);
         b.pos = add(b.pos, scl(b.vel, dt)); b.age += dt;
-        if (near || b.age >= b.life) { flakBurst(b, next, i, events); continue; }
+        if (near || b.age >= b.life || (b.burstAge != null && b.age >= b.burstAge)) { flakBurst(b, next, i, events); continue; }
         keep.push(b); continue;
       }
       const tgt = next.find((t) => t.team !== b.team && t.hp > 0 && segmentHits(b.pos, b.vel, t.pos, t.vel, dt, defOf(t).hitRadius));
@@ -273,7 +273,7 @@ export function resolveTurn(world, cmds) {
   return { hist, events, world: { ships, bullets } };
 }
 // One trigger pull of a weapon: a single round (gun), a cone of pellets (pellets), or a fused shell (flak).
-function fireRound(s, mount, w, pos, dir, bullets) {
+function fireRound(s, mount, w, pos, dir, bullets, targetRange = null) {
   s.sc = (s.sc ?? 0) + 1;
   const r = rng(hashStr(s.id) ^ Math.imul(s.sc, 2654435761));
   const base = { owner: s.id, team: s.team, weapon: mount.weapon, age: 0, life: w.life };
@@ -284,7 +284,10 @@ function fireRound(s, mount, w, pos, dir, bullets) {
     }
   } else if (w.kind === 'flak') {
     const d = w.spread ? spreadDir(dir, w.spread, r) : dir;
-    bullets.push({ ...base, kind: 'flak', fuse: w.fuse, blast: w.blast, damage: w.damage, pos: [...pos], vel: add(s.vel, scl(d, w.speed)) });
+    // fuseMode 'range': the turret sets the shell to burst at the target's distance when fired (time fuse);
+    // the proximity fuse still works too. Default: proximity only.
+    const burstAge = w.fuseMode === 'range' && targetRange != null ? targetRange / w.speed : null;
+    bullets.push({ ...base, kind: 'flak', fuse: w.fuse, blast: w.blast, damage: w.damage, burstAge, pos: [...pos], vel: add(s.vel, scl(d, w.speed)) });
   } else {
     bullets.push({ ...base, kind: 'gun', damage: w.damage, pos: [...pos], vel: add(s.vel, scl(dir, w.speed)) });
   }

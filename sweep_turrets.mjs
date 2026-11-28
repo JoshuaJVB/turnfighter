@@ -11,6 +11,8 @@ if (arcs === 'hemi') B.mounts = [
   { ...B.mounts[2], elMin: -30, elMax: 30 },                                                            // tail: rear cone
 ];
 B.mounts = B.mounts.map((m) => ({ ...m, azRate: m.azRate * mult, elRate: m.elRate * mult }));
+// optional flak overrides: FLAK='fuse=80,blast=100,fuseMode=range'
+if (process.env.FLAK) for (const kv of process.env.FLAK.split(',')) { const [k, v] = kv.split('='); S.WEAPONS.flak[k] = isNaN(+v) ? v : +v; }
 const sc = SCENARIOS.intercept, exits = Object.fromEntries(sc.ships.filter((e) => e.exit).map((e) => [e.id, e.exit]));
 let world = { ships: sc.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.id })), bullets: [] };
 const last = {}, tg = {}; let shells = 0, flakOnA = 0, bursts = 0, bomberDeath = {}, escaped = [];
