@@ -337,6 +337,7 @@ function buildWorld(entries) {
 // Ships you command: your side's fighters. Your bombers fly themselves (AI) toward their exit.
 const commandable = (sh) => sh.team === 'a' && S.defOf(sh).role !== 'bomber';
 // world.ships: team 'a' = yours, team 'b' = enemy. cmds: your orders per ship. sel: selected ship id.
+let matchLog = [], mr = null; // every resolved turn of this match; mr = full-match replay state
 let world, cmds, cmd, lastCmds, targets, aiTargets, sel, turn, phase, lastResult, replay, plan, plans, projs, gameOver;
 const shipById = (id) => world.ships.find((s) => s.id === id);
 const alive = (team) => world.ships.filter((s) => s.team === team && s.hp > 0);
@@ -362,7 +363,8 @@ function newGame() {
   world.ships.forEach(makeView);
   cmds = {}; lastCmds = {}; targets = {}; aiTargets = {};
   for (const s of world.ships) { lastCmds[s.id] = { ...S.neutralControls(), main: 0.3 }; if (commandable(s)) cmds[s.id] = { ...lastCmds[s.id] }; }
-  turn = 1; phase = 'planning'; lastResult = null; replay = null; gameOver = null; plan = null;
+  turn = 1; phase = 'planning'; lastResult = null; replay = null; gameOver = null; plan = null; matchLog = []; mr = null;
+  document.getElementById('mrbar').style.display = 'none';
   document.getElementById('banner').style.display = 'none';
   select(mine()[0]?.id, true);
   placeShips(world.ships);
@@ -476,6 +478,7 @@ function startReplay(r) {
 function endReplay() {
   replay = null;
   const r = lastResult;
+  if (!replayingOld) matchLog.push({ hist: r.hist, events: r.events, turn });
   for (const s of world.ships) setRibbon(views[s.id].hist, r.hist.map((h) => h.ships.find((x) => x.id === s.id)), 3, s.team === 'a' ? PAL.you.hist : PAL.foe.hist, s.hp > 0 ? 0.3 : 0.12);
   setBullets(world.bullets);
   // bombers that reached their exit leave the fight
@@ -492,10 +495,11 @@ function endReplay() {
     const bn = document.getElementById('banner');
     bn.innerHTML = `<span style="color:${res.win ? '#9fe39f' : '#ff8b8b'}">${res.title}</span>` +
       `<div class="bnsub">${res.status} · turn ${turn}</div>` +
-      `<button id="btnRestart">Play again</button> <button id="btnMenu2">Menu</button>`;
+      `<button id="btnWatch">Watch replay</button> <button id="btnRestart">Play again</button> <button id="btnMenu2">Menu</button>`;
     bn.style.display = 'block';
     document.getElementById('btnRestart').onclick = newGame;
     document.getElementById('btnMenu2').onclick = showMenu;
+    document.getElementById('btnWatch').onclick = startMatchReplay;
   }
   turn += replayingOld ? 0 : 1; replayingOld = false;
   phase = 'planning';
@@ -506,6 +510,66 @@ function endReplay() {
   syncControls(); recomputePlan(); setPlanVisible(!gameOver); buildRoster();
 }
 let replayingOld = false;
+// ---- full-match replay: all turns back to back. Space = play/pause, timeline scrubs, Tab / [ ] = ship to follow ----
+function startMatchReplay() {
+  if (!matchLog.length) return;
+  const frames = [], events = [], turnStart = [];
+  matchLog.forEach((t, k) => {
+    const off = frames.length - (k ? 1 : 0);                // turns share their boundary frame
+    turnStart.push(Math.max(0, off));
+    t.hist.forEach((h, i) => { if (k && i === 0) return; frames.push(h); });
+    for (const e of t.events) events.push({ ...e, frame: e.frame + off });
+  });
+  const ids = [...new Set(frames.flatMap((f) => f.ships.map((x) => x.id)))];
+  mr = { frames, events, turnStart, ids, follow: ids.includes(sel) ? sel : ids[0], t: 0, playing: true, lastI: -1 };
+  phase = 'matchReplay';
+  document.getElementById('banner').style.display = 'none';
+  setPlanVisible(false); document.getElementById('cockpit').style.display = 'none'; // the replay bar takes its place
+  const bar = document.getElementById('mrbar'), slider = document.getElementById('mrSlider');
+  slider.max = frames.length - 1; slider.value = 0; bar.style.display = 'flex';
+  for (const vw of Object.values(views)) setRibbon(vw.hist, [], 1, 0, 0);
+}
+function exitMatchReplay() {
+  mr = null; phase = 'planning';
+  document.getElementById('mrbar').style.display = 'none'; document.getElementById('cockpit').style.display = '';
+  // back to how the match ended
+  for (const [id, vw] of Object.entries(views)) { const sh = shipById(id); vw.mesh.visible = vw.stick.visible = !!sh && sh.hp > 0; }
+  placeShips(world.ships); setBullets(world.bullets);
+  document.getElementById('banner').style.display = 'block';
+}
+function cycleFollow(dir) { if (!mr) return; const i = mr.ids.indexOf(mr.follow); mr.follow = mr.ids[(i + dir + mr.ids.length) % mr.ids.length]; }
+document.getElementById('mrPlay').onclick = () => { if (mr) { if (mr.t >= (mr.frames.length - 1) * S.SCRAMBLE.DT) mr.t = 0; mr.playing = !mr.playing; } };
+document.getElementById('mrExit').onclick = exitMatchReplay;
+document.getElementById('mrPrev').onclick = () => cycleFollow(-1);
+document.getElementById('mrNext').onclick = () => cycleFollow(1);
+document.getElementById('mrSlider').addEventListener('input', (e) => { if (mr) { mr.t = +e.target.value * S.SCRAMBLE.DT; mr.playing = false; } });
+function matchReplayFrame(dt) {
+  const speed = parseFloat(document.getElementById('replaySpeed').value);
+  if (mr.playing) mr.t += dt * speed;
+  const n = mr.frames.length, fT = Math.min(mr.t / S.SCRAMBLE.DT, n - 1);
+  if (fT >= n - 1) mr.playing = false;
+  const i0 = Math.floor(fT), i1 = Math.min(n - 1, i0 + 1), u = fT - i0;
+  const f0 = mr.frames[i0], f1 = mr.frames[i1];
+  const states = f0.ships.map((h) => interpState(h, f1.ships.find((x) => x.id === h.id) ?? h, u));
+  // ships not in this frame (escaped, or not yet...) are hidden
+  for (const [id, vw] of Object.entries(views)) if (!states.some((x) => x.id === id)) vw.mesh.visible = vw.stick.visible = false;
+  placeShips(states); setBullets(f0.bullets);
+  // flashes only when playing forward through an event, not when scrubbing
+  if (mr.playing && i0 > mr.lastI) for (const ev of mr.events) if (ev.frame > mr.lastI && ev.frame <= i0) spawnFlash(ev.pos, ev);
+  mr.lastI = i0;
+  // trails: the last turn's worth of path for every ship
+  const from = Math.max(0, i0 - S.FRAMES_PER_TURN);
+  for (const st of states) {
+    const trail = mr.frames.slice(from, i0 + 1).map((h) => h.ships.find((x) => x.id === st.id)).filter(Boolean);
+    if (trail.length > 1) setRibbon(views[st.id].hist, trail, 3, st.team === 'a' ? PAL.you.hist : PAL.foe.hist, 0.3);
+  }
+  const slider = document.getElementById('mrSlider'); if (document.activeElement !== slider) slider.value = i0;
+  const turnIdx = mr.turnStart.filter((x) => x <= i0).length;
+  const fol = states.find((x) => x.id === mr.follow);
+  document.getElementById('mrInfo').textContent = `Turn ${turnIdx} / ${mr.turnStart.length} · following ${fol ? fol.name : mr.follow.toUpperCase() + ' (gone)'}`;
+  document.getElementById('mrPlay').textContent = mr.playing ? 'Pause' : 'Play';
+  return { states, a: fol ?? states[0] };
+}
 function replayLast() {
   if (phase !== 'planning' || !lastResult) return;
   replayingOld = true; startReplay(lastResult);
@@ -919,7 +983,7 @@ function drawTopbar() {
   document.getElementById('hpFoe').textContent = `${alive('b').length} / ${total('b')}`;
   document.getElementById('turnNo').textContent = turn;
   const ph = document.getElementById('phase');
-  ph.textContent = phase === 'planning' ? 'PLANNING' : replayingOld ? 'REPLAY (last turn)' : 'TURN RUNNING';
+  ph.textContent = phase === 'matchReplay' ? 'MATCH REPLAY' : phase === 'planning' ? 'PLANNING' : replayingOld ? 'REPLAY (last turn)' : 'TURN RUNNING';
   ph.style.color = phase === 'planning' ? '#9fe39f' : '#ffd84a';
   document.getElementById('btnCommit').disabled = phase !== 'planning' || !!gameOver;
 }
@@ -942,6 +1006,13 @@ addEventListener('keydown', (e) => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return; // typing a value: no hotkeys
   const k = e.key.toLowerCase();
   const nudge = (key, d, lo = -1, hi = 1) => { cmd[key] = clamp(Math.round((cmd[key] + d) * 100) / 100, lo, hi); onCmdChanged(); };
+  if (phase === 'matchReplay') {
+    if (k === ' ') { e.preventDefault(); document.getElementById('mrPlay').click(); }
+    else if (k === 'tab' || k === ']') { e.preventDefault(); cycleFollow(e.shiftKey ? -1 : 1); }
+    else if (k === '[') cycleFollow(-1);
+    else if (k === 'escape') exitMatchReplay();
+    return;
+  }
   if (k === ' ' || k === 'enter') { e.preventDefault(); commitTurn(); }
   else if (k === 'tab') { e.preventDefault(); cycleSelection(e.shiftKey ? -1 : 1); }
   else if (['1', '2', '3'].includes(k)) { const m = world.ships.filter(commandable)[+k - 1]; if (m) select(m.id); }
@@ -974,13 +1045,15 @@ function interpState(h0, h1, u) {
 }
 function frame(now) {
   const dt = clamp((now - last) / 1000, 0, 0.05); last = now; clockT += dt; // rAF time can precede `last` on the first frame
-  let states = world.ships;
-  if (phase === 'replay' && replay) {
+  let states = world.ships, mrA = null;
+  if (phase === 'matchReplay' && mr) {
+    const r = matchReplayFrame(dt); states = r.states; mrA = r.a;
+  } else if (phase === 'replay' && replay) {
     const speed = parseFloat(document.getElementById('replaySpeed').value);
     replay.t += dt * speed;
     const fT = replay.t / S.SCRAMBLE.DT, hist = replay.r.hist;
     const i0 = Math.min(hist.length - 1, Math.floor(fT)), i1 = Math.min(hist.length - 1, i0 + 1), u = clamp(fT - i0, 0, 1);
-    states = hist[i0].ships.map((h, k) => interpState(h, hist[i1].ships[k], u));
+    states = hist[i0].ships.map((h) => interpState(h, hist[i1].ships.find((x) => x.id === h.id) ?? h, u));
     setBullets(hist[i0].bullets);
     for (const ev of replay.r.events) if (ev.frame <= i0 && !replay.firedEvents.has(ev)) { replay.firedEvents.add(ev); spawnFlash(ev.pos); }
     placeShips(states);
@@ -1003,7 +1076,7 @@ function frame(now) {
     if (f.t > 0.5) { scene.remove(f.m); flashes.splice(i, 1); }
   }
   applyHeldKeys(dt);
-  const a = states.find((x) => x.id === sel) ?? null;
+  const a = mrA ?? states.find((x) => x.id === sel) ?? null;
   const tgt = targetShip(), b = tgt ? states.find((x) => x.id === tgt.id) : null;
   if (a) updateCamera(dt, a, b);
   updateFiringAid(plan?.movingIndex ?? 0, dt);
@@ -1036,4 +1109,4 @@ if (!URLP.get('scenario')) showMenu(); // straight into a match only from a deep
 cam.snapQ = true;
 requestAnimationFrame(frame);
 // debug handle for automated checks
-window.__tf = { get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };
+window.__tf = { get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, startMatchReplay, exitMatchReplay, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };
