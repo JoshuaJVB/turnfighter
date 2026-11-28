@@ -1,0 +1,154 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Turnfighter — 6DoF turn planning PoC</title>
+<style>
+  :root { --you:#3990FF; --you-dim:#3990FF60; --foe:#FF394B; --hud:#5797E5; --panel:#0c1118e8; --line:#2a3646; --text:#c9d6e6; }
+  html,body { margin:0; height:100%; background:#000; overflow:hidden; font:12px/1.3 "Segoe UI",system-ui,sans-serif; color:var(--text); user-select:none; }
+  #view { position:absolute; inset:0; }
+  canvas { display:block; }
+  #hud { position:absolute; inset:0; pointer-events:none; }
+  .mk { position:absolute; transform:translate(-50%,-50%); white-space:nowrap; font-weight:600; text-shadow:0 0 3px #000; }
+  .mk.foe { color:var(--foe); }
+  .mk.you { color:var(--you); }
+  .mk.pro { color:#9fe39f; } .mk.retro { color:#e3c19f; } .mk.lead { color:#ffd84a; } .mk.nose { color:#fff; }
+  #topbar { position:absolute; top:8px; left:50%; transform:translateX(-50%); display:flex; gap:14px; align-items:center; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 12px; pointer-events:auto; }
+  #topbar b { color:#fff; }
+  .hp { display:inline-flex; gap:3px; vertical-align:middle; }
+  .hp i { width:10px; height:10px; border-radius:2px; display:inline-block; }
+  #phase { font-weight:700; letter-spacing:1px; }
+  #leftcol { position:absolute; top:52px; left:10px; display:flex; flex-direction:column; gap:6px; max-width:300px; }
+  #roster { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  #roster .rh { font-size:10px; letter-spacing:1px; color:#8394a8; margin-bottom:2px; } #roster .rh span { color:#56677c; letter-spacing:0; margin-left:4px; }
+  #roster .rr { display:flex; align-items:center; gap:6px; padding:3px 4px; border-radius:4px; cursor:pointer; border:1px solid transparent; white-space:nowrap; }
+  #roster .rr:hover { background:#1a2533; }
+  #roster .rr.sel { border-color:#3990FF; background:#132238; }
+  #roster .rr.tgt { border-color:#FF394B; }
+  #roster .rr.dead { opacity:.35; cursor:default; }
+  #roster .rr b { color:#7d8ea3; font-weight:600; }
+  #roster .tg { color:#9aabbf; font-size:11px; } #roster .foe .tg { color:#ff8b8b; }
+  #roster .warn { color:#ffd84a; font-size:11px; } #roster .fire { color:#ff9a5a; font-size:10px; font-weight:700; }
+  #info { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:8px 10px; min-width:210px; line-height:1.55; }
+  #info .k { color:#7d8ea3; display:inline-block; width:112px; }
+  #info .good { color:#9fe39f; } #info .bad { color:#ff8b8b; }
+  #help { position:absolute; top:52px; right:10px; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:8px 10px; line-height:1.6; color:#9aabbf; max-width:260px; }
+  #help kbd { background:#1d2733; border:1px solid #34445a; border-radius:3px; padding:0 4px; color:#dce7f3; font:11px Consolas,monospace; }
+  #help.hide { display:none; }
+  #banner { position:absolute; top:40%; left:50%; transform:translate(-50%,-50%); font-size:28px; font-weight:800; letter-spacing:2px; text-shadow:0 0 8px #000; display:none; text-align:center; pointer-events:auto; }
+  #banner button { font-size:14px; margin-top:12px; }
+
+  /* ---------- cockpit panel ---------- */
+  #cockpit { position:absolute; left:50%; bottom:10px; transform:translateX(-50%); display:flex; gap:10px; align-items:stretch; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px 8px; }
+  .ctl { display:flex; flex-direction:column; align-items:center; gap:4px; }
+  .ctl .lbl { font-size:10px; letter-spacing:1px; color:#8394a8; text-transform:uppercase; }
+  .ctl .val { font:12px Consolas,monospace; color:#fff; min-width:44px; text-align:center; }
+  .sep { width:1px; background:var(--line); margin:0 2px; }
+
+  /* sliding throttle: slot + T handle */
+  .throttle { position:relative; width:46px; height:150px; cursor:ns-resize; touch-action:none; }
+  .throttle .slot { position:absolute; left:50%; top:6px; bottom:6px; width:8px; transform:translateX(-50%); background:#05080c; border:1px solid #34445a; border-radius:4px; }
+  .throttle .fill { position:absolute; left:50%; width:8px; transform:translateX(-50%); border-radius:4px; opacity:.55; }
+  .throttle .ticks { position:absolute; left:0; right:0; top:6px; bottom:6px; }
+  .throttle .ticks span { position:absolute; left:0; width:10px; height:1px; background:#44566c; }
+  .throttle .ticks span.r { left:auto; right:0; }
+  .throttle .handle { position:absolute; left:50%; width:42px; height:16px; transform:translate(-50%,-50%); border-radius:3px; background:linear-gradient(#5c6b7d,#2d3745); border:1px solid #8193a8; box-shadow:0 2px 4px #000a; }
+  .throttle .handle::after { content:""; position:absolute; left:6px; right:6px; top:7px; height:2px; background:#c9d6e6; border-radius:1px; }
+  .throttle.main .handle { background:linear-gradient(#3e6ea8,#203a5c); border-color:#78a7e0; }
+  .throttle.retro .handle { background:linear-gradient(#a8643e,#5c3420); border-color:#e0a078; }
+  .throttle.centered .slot::before { content:""; position:absolute; left:-6px; right:-6px; top:50%; height:1px; background:#7b8da3; }
+
+  .hthrottle { position:relative; width:150px; height:46px; cursor:ew-resize; touch-action:none; }
+  .hthrottle .slot { position:absolute; top:50%; left:6px; right:6px; height:8px; transform:translateY(-50%); background:#05080c; border:1px solid #34445a; border-radius:4px; }
+  .hthrottle .slot::before { content:""; position:absolute; top:-6px; bottom:-6px; left:50%; width:1px; background:#7b8da3; }
+  .hthrottle .fill { position:absolute; top:50%; height:8px; transform:translateY(-50%); border-radius:4px; opacity:.55; background:#9fd0ff; }
+  .hthrottle .handle { position:absolute; top:50%; width:16px; height:40px; transform:translate(-50%,-50%); border-radius:3px; background:linear-gradient(90deg,#5c6b7d,#2d3745); border:1px solid #8193a8; box-shadow:0 2px 4px #000a; }
+  .hthrottle .handle::after { content:""; position:absolute; top:6px; bottom:6px; left:7px; width:2px; background:#c9d6e6; border-radius:1px; }
+
+  /* stick pad */
+  /* stick: Scramble "Cross of Control" */
+  .cross { position:relative; width:190px; height:190px; cursor:grab; touch-action:none; overflow:hidden; background:radial-gradient(circle,#101924 0,#05080c 70%); border:1px solid #34445a; border-radius:6px; }
+  .cross .cap { position:absolute; font-size:9px; color:#5d6f85; letter-spacing:1px; pointer-events:none; white-space:nowrap; }
+  .cross:active { cursor:grabbing; }
+  .cross .xin { position:absolute; left:50%; top:50%; width:0; height:0; }
+  .cross .xin > * { position:absolute; }
+  .cross .trk { pointer-events:none; }
+  .cross .mk2 { width:64px; height:64px; transform:translate(-50%,-50%); background:#fff; -webkit-mask-size:100% 100%; mask-size:100% 100%; }
+  .cross .mk2.dot { top:0; -webkit-mask-image:url(ui/Ccross_white_circle.png); mask-image:url(ui/Ccross_white_circle.png); }
+  .cross .mk2.ring { left:0; -webkit-mask-image:url(ui/Ccross_white_ring.png); mask-image:url(ui/Ccross_white_ring.png); }
+  .cross.hot .mk2 { background:#ffeb04; transform:translate(-50%,-50%) scale(1.1); }
+  .cross .sec { background:#000; box-shadow:0 0 0 3px #9aa6b4; } /* Scramble: 4x64 black; widened + light edge so it reads at this size */
+  .cross .sec.x { top:0; width:12px; height:72px; transform:translate(-50%,-50%); }
+  .cross .sec.y { left:0; width:72px; height:12px; transform:translate(-50%,-50%); }
+  .cross .lab { transform:translate(-50%,-50%); font:700 40px "Segoe UI",sans-serif; color:#fff; letter-spacing:2px; white-space:nowrap; pointer-events:none; text-shadow:0 0 6px #000; }
+  /* pedals */
+  .pedals { position:relative; width:110px; height:150px; touch-action:none; }
+  .pedal { position:absolute; bottom:10px; width:44px; height:100px; cursor:ns-resize; }
+  .pedal.l { left:4px; } .pedal.r { right:4px; }
+  .pedal .arm { position:absolute; left:50%; bottom:0; width:6px; height:100%; transform:translateX(-50%); background:#1d2733; border-radius:3px; }
+  .pedal .plate { position:absolute; left:0; width:44px; height:26px; border-radius:5px 5px 8px 8px; background:repeating-linear-gradient(0deg,#4b5a6c 0 3px,#2d3745 3px 6px); border:1px solid #8193a8; box-shadow:0 3px 5px #000a; }
+  .pedals .yawbar { position:absolute; left:8px; right:8px; top:4px; height:6px; background:#05080c; border:1px solid #34445a; border-radius:3px; }
+  .pedals .yawbar i { position:absolute; top:-1px; width:6px; height:6px; border-radius:3px; background:#ffd84a; transform:translateX(-50%); }
+
+  .btns { display:flex; flex-direction:column; gap:6px; justify-content:center; }
+  button { font:600 12px "Segoe UI",sans-serif; color:#dce7f3; background:#1d2733; border:1px solid #3b4d63; border-radius:5px; padding:6px 10px; cursor:pointer; }
+  button:hover { background:#26344a; }
+  button.on { background:#5c1d22; border-color:#ff6b74; color:#fff; }
+  button.go { background:#1d4a2a; border-color:#5fd47f; font-size:14px; padding:12px 14px; }
+  button.go:hover { background:#256136; }
+  button:disabled { opacity:.4; cursor:default; }
+  #cockpit.locked .throttle, #cockpit.locked .hthrottle, #cockpit.locked .cross, #cockpit.locked .pedal { opacity:.55; pointer-events:none; }
+</style>
+</head>
+<body>
+<div id="view"></div>
+<div id="hud"></div>
+
+<div id="topbar">
+  <span>Turn <b id="turnNo">1</b></span>
+  <span id="phase">PLANNING</span>
+  <span>Your ships <b id="hpYou" style="color:#3990FF"></b></span>
+  <span>Enemies <b id="hpFoe" style="color:#FF394B"></b></span>
+  <span>Replay speed <select id="replaySpeed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></span>
+</div>
+
+<div id="leftcol"><div id="roster"></div><div id="info"></div></div>
+
+<div id="help">
+  <b style="color:#fff">How a turn works</b><br>
+  Set your controls; the blue ribbon is exactly where they take you over the next <b>2.3 s</b>.
+  The controls hold for the whole turn. Commit, both ships fly it at once, then you plan again.<br><br>
+  <b style="color:#fff">Squadron:</b> <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> / <kbd>Tab</kbd> / click a ship to give it orders. Click an enemy (or <kbd>F</kbd> = enemy nearest screen centre) to make it that ship's target. Set every ship, then commit once.<br><br><kbd>Space</kbd> commit turn (all ships) &nbsp; <kbd>G</kbd> guns<br>
+  <kbd>V</kbd> camera on ghost / ship<br>
+  <kbd>C</kbd> camera follows ship rotation on / off (off by default) &nbsp; <kbd>T</kbd> look at enemy<br>
+  <kbd>RMB</kbd>/<kbd>LMB</kbd> drag in space: orbit &nbsp; wheel: zoom<br>
+  <kbd>W</kbd>/<kbd>S</kbd> hold to push / pull &nbsp; <kbd>A</kbd>/<kbd>D</kbd> hold to roll &nbsp; <kbd>Q</kbd>/<kbd>E</kbd> hold for pedals<br>Pitch and yaw are relative to the ship, not the world.<br>
+  <kbd>X</kbd> centre stick + pedals &nbsp; <kbd>Z</kbd> zero all throttles &nbsp; <kbd>R</kbd> replay last turn<br>
+  Stick: press on the cross and drag; it moves from where it was. Camera on ghost (<kbd>V</kbd>) = 5× finer. Black ticks = last turn.<br>Double-click a control to zero it. Wheel over a control nudges it.<br>
+  <kbd>H</kbd> hide this
+</div>
+
+<div id="banner"></div>
+
+<div id="cockpit">
+  <div class="ctl"><div class="lbl">Main</div><div class="throttle main" id="thrMain"></div><div class="val" id="vMain"></div></div>
+  <div class="ctl"><div class="lbl">Retro</div><div class="throttle retro" id="thrRetro"></div><div class="val" id="vRetro"></div></div>
+  <div class="sep"></div>
+  <div class="ctl"><div class="lbl">RCS vertical</div><div class="throttle centered" id="thrVert"></div><div class="val" id="vVert"></div></div>
+  <div class="ctl" style="justify-content:center"><div class="lbl">RCS strafe</div><div class="hthrottle" id="thrStrafe"></div><div class="val" id="vStrafe"></div></div>
+  <div class="sep"></div>
+  <div class="ctl"><div class="lbl">Stick — press and drag (pull back = nose up)</div><div class="cross" id="cross"></div><div class="val" id="vStick"></div></div>
+  <div class="ctl"><div class="lbl">Pedals — yaw</div><div class="pedals" id="pedals"></div><div class="val" id="vYaw"></div></div>
+  <div class="sep"></div>
+  <div class="btns">
+    <button id="btnGuns">GUNS: HOLD</button>
+    <button id="btnZero">Centre stick (X)</button>
+    <button id="btnZeroThr">Zero throttles (Z)</button>
+    <button id="btnCommit" class="go">COMMIT TURN</button>
+  </div>
+</div>
+
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
