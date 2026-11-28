@@ -640,7 +640,8 @@ function buildVThrottle(el, key, { min, max, centered }) {
   const toY = (x) => 6 + (1 - (x - min) / (max - min)) * H();
   const fromY = (y) => clamp(min + (1 - (y - 6) / H()) * (max - min), min, max);
   let drag = false;
-  const set = (e) => { const r = el.getBoundingClientRect(); let x = fromY(e.clientY - r.top); if (centered && Math.abs(x) < 0.05) x = 0; cmd[key] = Math.round(x * 100) / 100; onCmdChanged(); };
+  // the cockpit panel is CSS-scaled on narrow windows: convert screen px to the element's own px before mapping
+  const set = (e) => { const r = el.getBoundingClientRect(); let x = fromY((e.clientY - r.top) * el.clientHeight / r.height); if (centered && Math.abs(x) < 0.05) x = 0; cmd[key] = Math.round(x * 100) / 100; onCmdChanged(); };
   el.addEventListener('pointerdown', (e) => { drag = true; el.setPointerCapture(e.pointerId); set(e); });
   el.addEventListener('pointermove', (e) => drag && set(e));
   el.addEventListener('pointerup', () => (drag = false));
@@ -659,7 +660,7 @@ function buildHThrottle(el, key) {
   const toX = (x) => 6 + (x + 1) / 2 * W();
   const fromX = (px) => clamp((px - 6) / W() * 2 - 1, -1, 1);
   let drag = false;
-  const set = (e) => { const r = el.getBoundingClientRect(); let x = fromX(e.clientX - r.left); if (Math.abs(x) < 0.05) x = 0; cmd[key] = Math.round(x * 100) / 100; onCmdChanged(); };
+  const set = (e) => { const r = el.getBoundingClientRect(); let x = fromX((e.clientX - r.left) * el.clientWidth / r.width); if (Math.abs(x) < 0.05) x = 0; cmd[key] = Math.round(x * 100) / 100; onCmdChanged(); };
   el.addEventListener('pointerdown', (e) => { drag = true; el.setPointerCapture(e.pointerId); set(e); });
   el.addEventListener('pointermove', (e) => drag && set(e));
   el.addEventListener('pointerup', () => (drag = false));
@@ -681,6 +682,7 @@ function buildHThrottle(el, key) {
 const CROSS = { SCALE: 0.27, X_TRAVEL: 215, Y_TRAVEL: 220, GAIN: 2, GAIN_GHOST: 0.4 };
 const KEY_RATE = 0.6;   // stick / pedal units per second while a key is held (full deflection in ~1.7 s)
 const KEY_TAP = 0.01;   // one tap
+const YAW_KEY_FACTOR = 0.5; // yaw (pedals) is half as sensitive as the stick: Q/E, pedal drag and wheel (user 2026-11-28)
 
 // One cross control. The stick uses roll (x) / pitch (y, drag DOWN = + = nose up, marker below centre);
 // the RCS cross uses strafe (x) / vert (y, drag UP = + = move up, marker above centre). Same art and feel.
@@ -735,12 +737,12 @@ function buildPedals(el) {
     pedal.addEventListener('pointermove', (e) => {
       if (!drag) return;
       // push a pedal DOWN to yaw that way. Continuous like the stick: no dead zone, no rounding (double-click zeroes)
-      cmd.yaw = clamp(yaw0 + sign * (e.clientY - y0) / 70, -1, 1); onCmdChanged();
+      cmd.yaw = clamp(yaw0 + sign * (e.clientY - y0) / 140, -1, 1); onCmdChanged(); // half as sensitive (user 2026-11-28; was /70)
     });
     pedal.addEventListener('pointerup', () => (drag = false));
   }
   el.addEventListener('dblclick', () => { cmd.yaw = 0; onCmdChanged(); });
-  el.addEventListener('wheel', (e) => { e.preventDefault(); cmd.yaw = clamp(Math.round((cmd.yaw + Math.sign(e.deltaY) * 0.05) * 100) / 100, -1, 1); onCmdChanged(); }, { passive: false });
+  el.addEventListener('wheel', (e) => { e.preventDefault(); cmd.yaw = clamp(cmd.yaw + Math.sign(e.deltaY) * 0.05 * YAW_KEY_FACTOR, -1, 1); onCmdChanged(); }, { passive: false });
   listeners.push((actual) => {
     const mid = 36;
     // transform (not `bottom`) so the plates move with sub-pixel precision instead of jumping a pixel per ~3%
@@ -753,8 +755,9 @@ buildVThrottle(document.getElementById('thrMain'), 'main', { min: 0, max: 1 });
 buildVThrottle(document.getElementById('thrRetro'), 'retro', { min: 0, max: 1 });
 buildCross(document.getElementById('cross'));
 // RCS: same cross, smaller; drag up = move up, sideways = strafe (replaces the two RCS sliders, user 2026-11-28)
-// RCS: the small cross (testers found it easier than the sliding T handle, 2026-11-28): drag up = move up, sideways = strafe
-buildCross(document.getElementById('rcsCross'), { xKey: 'strafe', yKey: 'vert', yDown: false, scale: 0.18, caps: ['UP', 'DOWN', 'LEFT', 'RIGHT'] });
+// RCS: the two throttle bars (vertical + strafe). Testers found these easier than the cross / T handle (2026-11-28).
+buildVThrottle(document.getElementById('thrVert'), 'vert', { min: -1, max: 1, centered: true });
+buildHThrottle(document.getElementById('thrStrafe'), 'strafe');
 buildPedals(document.getElementById('pedals'));
 const pct = (x) => `${Math.round(x * 100)}%`;
 const sgn = (x) => (x > 0 ? '+' : '') + Math.round(x * 100);
@@ -763,7 +766,8 @@ function syncControls(actual) {
   listeners.forEach((f) => f(actual));
   setReadout('vMain', numSpan('main'));
   setReadout('vRetro', numSpan('retro'));
-  setReadout('vRcs', `up ${numSpan('vert')}   right ${numSpan('strafe')}`);
+  setReadout('vVert', numSpan('vert'));
+  setReadout('vStrafe', numSpan('strafe'));
   setReadout('vStick', `pitch ${numSpan('pitch')}   roll ${numSpan('roll')}`);
   setReadout('vYaw', numSpan('yaw'));
   const bg = document.getElementById('btnGuns'); bg.textContent = cmd.fire ? 'GUNS: FIRE' : 'GUNS: HOLD'; bg.classList.toggle('on', cmd.fire);
@@ -971,7 +975,7 @@ function applyHeldKeys(dt) {
   const step = KEY_RATE * dt;
   if (held.has('w')) cmd.pitch -= step; if (held.has('s')) cmd.pitch += step; // W push = nose down, S pull = nose up
   if (held.has('a')) cmd.roll -= step; if (held.has('d')) cmd.roll += step;
-  if (held.has('q')) cmd.yaw -= step; if (held.has('e')) cmd.yaw += step; // pedals, same continuous input
+  if (held.has('q')) cmd.yaw -= step * YAW_KEY_FACTOR; if (held.has('e')) cmd.yaw += step * YAW_KEY_FACTOR; // pedals: half the stick's key rate
   if (held.has('shift')) cmd.main += step; if (held.has('control')) cmd.main -= step; // main throttle
   cmd.main = clamp(cmd.main, 0, 1);
   cmd.pitch = clamp(cmd.pitch, -1, 1); cmd.roll = clamp(cmd.roll, -1, 1); cmd.yaw = clamp(cmd.yaw, -1, 1); onCmdChanged();
@@ -1001,7 +1005,7 @@ addEventListener('keydown', (e) => {
   else if (k === 'h') document.getElementById('help').classList.toggle('hide');
   else if ('wasdqe'.includes(k) && k.length === 1) {
     if (!e.repeat && phase === 'planning') { // a tap always moves one step, even if released before the next frame
-      const st = KEY_TAP, d = { w: ['pitch', -st], s: ['pitch', st], a: ['roll', -st], d: ['roll', st], q: ['yaw', -st], e: ['yaw', st] }[k];
+      const st = KEY_TAP, d = { w: ['pitch', -st], s: ['pitch', st], a: ['roll', -st], d: ['roll', st], q: ['yaw', -st * YAW_KEY_FACTOR], e: ['yaw', st * YAW_KEY_FACTOR] }[k];
       cmd[d[0]] = clamp(cmd[d[0]] + d[1], -1, 1); onCmdChanged();
     }
     held.add(k);
