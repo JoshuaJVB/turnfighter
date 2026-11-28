@@ -864,7 +864,7 @@ function updateCamera(dt, a, b) {
     const az = o.az + baseAz, el = clamp(o.el + baseEl * 0.6, -1.45, 1.45);
     const off = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(o.dist);
     desiredPos = T.clone().add(off);
-    desiredTgt = T.clone().add(away.multiplyScalar(-o.dist * 0.25)); // same small look-ahead as the normal view, toward the enemy
+    desiredTgt = v(b.pos); // look AT the target: it sits mid-screen, your ship below it (camera is behind you, on the enemy line)
   } else {
     const off = new THREE.Vector3(Math.sin(o.az) * Math.cos(o.el), Math.sin(o.el), Math.cos(o.az) * Math.cos(o.el)).multiplyScalar(o.dist).applyQuaternion(basis);
     desiredPos = T.clone().add(off);
@@ -999,7 +999,7 @@ addEventListener('keydown', (e) => {
   else if (k === 'g') { cmd.fire = !cmd.fire; onCmdChanged(); }
   else if (k === 'v') { cam.focus = cam.focus === 'ship' ? 'ghost' : 'ship'; cam.snapQ = true; }
   else if (k === 'c') { cam.mode = cam.mode === 'chase' ? 'free' : 'chase'; }
-  else if (k === 't') { cam.padlock = !cam.padlock; }
+  else if (k === 't') { cam.padlock = !cam.padlock; if (cam.padlock) { cam.orbit.ship.az = 0; cam.orbit.ship.el = 0.2; } } // T: start over your shoulder, facing the target
   else if (k === 'x') zeroControls();
   else if (k === 'z' && phase === 'planning') zeroThrottles();
   else if (k === 'r') replayLast();
