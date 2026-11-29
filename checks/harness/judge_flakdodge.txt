@@ -1,0 +1,22 @@
+bombers current   A = checks/ai_zg_var.js   B = ai_zerog.js   seeds test-0..59, sides swapped, rocks on, max 45 turns, 240 matches in 146 s
+
+== intercept: 120 matches (60 pairs)
+  A score 50.0% ± 3.3  (Elo 0, 95% -23..23)   A W/D/L 60/0/60   draw rate 0%
+  side a won 116, side b won 4, draws 0; mean turns 12.5
+  A: shots 333, hit ratio 5.6%, kills 1.77, flak hits 4.6, first shot t1.1 (never 0), first hit t3.0 (never 0), exposed 2.4 s, joust 0.1 s, range 800 m, rock hits 0.03, joust kills 34/213, pred err 96.0 m, focus 2.24
+  B: shots 311, hit ratio 5.9%, kills 1.46, flak hits 4.4, first shot t1.2 (never 0), first hit t3.0 (never 0), exposed 3.2 s, joust 0.1 s, range 806 m, rock hits 0.06, joust kills 23/175, pred err 83.9 m, focus 2.22
+  A modes: approach 11%, dodge out 36%, dodge back 34%, close 19%
+  B modes: dodge out 20%, dodge back 20%, approach 18%, close 42%
+  A gun hit range: median 631 m, 90% 1062 m, beyond 800 m 25% (2225 hits)
+  B gun hit range: median 579 m, 90% 1056 m, beyond 800 m 20% (2195 hits)
+
+== escort: 120 matches (60 pairs)
+  A score 51.7% ± 5.2  (Elo 12, 95% -25..48)   A W/D/L 62/0/58   draw rate 0%
+  side a won 12, side b won 108, draws 0; mean turns 11.4
+  A: shots 441, hit ratio 3.2%, kills 1.70, flak hits 4.0, first shot t1.1 (never 0), first hit t2.6 (never 0), exposed 3.4 s, joust 0.1 s, range 786 m, rock hits 0.03, joust kills 35/204, pred err 100.1 m, focus 3.20
+  B: shots 429, hit ratio 3.1%, kills 1.45, flak hits 3.8, first shot t1.1 (never 0), first hit t2.6 (never 0), exposed 4.1 s, joust 0.1 s, range 779 m, rock hits 0.03, joust kills 21/174, pred err 88.4 m, focus 3.20
+  A modes: dodge out 36%, dodge back 33%, close 19%, approach 12%
+  B modes: approach 18%, dodge out 21%, dodge back 21%, close 40%
+  A gun hit range: median 643 m, 90% 1224 m, beyond 800 m 29% (1703 hits)
+  B gun hit range: median 632 m, 90% 1229 m, beyond 800 m 28% (1608 hits)
+per-match results: checks\harness\judge_flakdodge.json

@@ -12,6 +12,7 @@
 // All numbers below are first guesses to sweep (the user's 800 m is the starting switch range).
 import * as S from './sim.js';
 import { searchManeuver, aimCommand, makeRng, MODE_WEIGHTS, planBomber } from './ai.js';
+import { WEAPONS } from './data/weapons.js';
 
 export const ZG = {
   SWITCH: 800,        // m: approach -> close fight (user: "usually around 800")
@@ -24,6 +25,15 @@ export const ZG = {
   DODGE_RANGE: 1600,  // ... and it is this close
   W_VEL: 1.0,         // score per m/s between the end-of-turn relative velocity and the wanted one
   W_AIM: 5,           // score per degree nose-to-lead (as v1)
+  EYE: 40,            // eyesight (2026-11-29: 40 puts the AI's median hit range at ~444 m vs the user's 453 m; 0 = the
+                      // perfect-aim v2 that hit at up to 1.2 km): m/s of error in the target's estimated velocity per km of range (0 = perfect).
+                      // A person judges a far target's motion badly; the AI shouldn't snipe at 1.2 km either.
+  FLAK_DODGE: true,   // also do dodge pairs while inside a bomber's flak reach (2026-11-29: doesn't cut flak deaths,
+                      // the blast outruns any dodge, but escorts kill 41 -> 24 attackers per 60 intercepts; test seeds:
+                      // kills 1.77 vs 1.46 per match, same wins; checks/harness/judge_flakdodge.txt)
+  W_FLAK: 0,          // flak awareness: score per check frame inside a bomber's flak reach, scaled by depth (0..1)
+  GUARD_GAIN: 0.08,   // close escort: m/s of pull per metre from the station ...
+  GUARD_MAX: 50,      // ... capped
 };
 const T = S.FRAMES_PER_TURN * S.SCRAMBLE.DT;
 const AIM_SCALES = [0.15, 0.3, 0.5, 0.75, 1];
@@ -60,6 +70,14 @@ function wantedVelocity(me, tgtEnd, tgt, p, Z) {
   return S.add(tgt.vel, S.add(S.scl(u, closing), S.scl(perp, p.cross)));
 }
 
+// Close escort: the guard station's velocity plus a pull toward where the station will be at the end of the turn.
+function guardVelocity(me, g, k, Z) {
+  const stationEnd = S.add(g.station, S.scl(g.vel, T));
+  let pull = S.scl(S.sub(stationEnd, me.pos), Z.GUARD_GAIN * k);
+  const n = S.len(pull); if (n > Z.GUARD_MAX) pull = S.scl(pull, Z.GUARD_MAX / n);
+  return S.add(g.vel, pull);
+}
+
 export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
   if (S.defOf(me).role === 'bomber') return planBomber(me, opts.exit, opts);
   if (!hostiles.length) return { cmd: { ...S.neutralControls() }, targetId: null };
@@ -71,25 +89,39 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
   const bombers = hostiles.filter((h) => S.defOf(h).role === 'bomber');
   const pool = bombers.length ? bombers : hostiles;
   if (!target) target = pool.reduce((a, b) => (S.len(S.sub(a.pos, me.pos)) < S.len(S.sub(b.pos, me.pos)) ? a : b));
-  const tPath = S.predict(target, assumedCmds[target.id] ?? target.ctl), tEnd = tPath[S.FRAMES_PER_TURN];
   const r = S.len(S.sub(target.pos, me.pos));
-  const phase = r > Z.SWITCH ? 'approach' : 'close';
+  // eyesight: the AI plans and aims against an ESTIMATE of the target's velocity, off by a random amount that grows
+  // with range (seeded per turn and target, so matches stay reproducible). Everything below uses the estimate.
+  if (Z.EYE > 0) {
+    const er = makeRng((opts.rngKey ?? `${me.id}:${me.t}`) + ':eye:' + target.id);
+    const g = () => (er() + er() + er() - 1.5) * 2;                  // roughly normal, sd ~1
+    const err = S.scl([g(), g(), g()], Z.EYE * r / 1000 / Math.sqrt(3));
+    target = { ...target, vel: S.add(target.vel, err) };
+  }
+  const tPath = S.predict(target, assumedCmds[target.id] ?? target.ctl), tEnd = tPath[S.FRAMES_PER_TURN];
+  // opts.guard = { station, vel } (squadron tier, close escort): hold a station moving with the bombers instead of
+  // flying at the target; the nose still tracks the target so it can shoot what comes near.
+  const phase = opts.guard ? 'guard' : r > Z.SWITCH ? 'approach' : 'close';
   const L0 = S.leadPoint(me, target), aimDir = L0 ? L0.dir : S.norm(S.sub(target.pos, me.pos));
 
   // dodge pairs on the approach: out one turn, back the next (the return is forced once a dodge is started)
   const fighters = hostiles.filter((h) => S.defOf(h).role !== 'bomber');
-  const watched = fighters.some((h) => { const to = S.sub(me.pos, h.pos), d = S.len(to); return d < Z.DODGE_RANGE && deg(S.fwdOf(h.q), S.scl(to, 1 / d)) < Z.DODGE_DEG; });
+  const flakReach = WEAPONS.flak.speed * WEAPONS.flak.life;
+  const flakBombers = hostiles.filter((h) => S.defOf(h).role === 'bomber' && S.defOf(h).mounts.some((m) => m.type === 'turret'));
+  const inFlak = flakBombers.some((b) => S.len(S.sub(b.pos, me.pos)) < flakReach);
+  const watched = (Z.FLAK_DODGE && inFlak) || fighters.some((h) => { const to = S.sub(me.pos, h.pos), d = S.len(to); return d < Z.DODGE_RANGE && deg(S.fwdOf(h.q), S.scl(to, 1 / d)) < Z.DODGE_DEG; });
   let dodges = [null];
   if (mem.dodge && mem.dodgeOut) dodges = [[-mem.dodge[0], -mem.dodge[1]]];               // return leg
-  else if (phase === 'approach' && watched) dodges = [null, [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  else if ((phase === 'approach' || phase === 'guard' || (Z.FLAK_DODGE && inFlak)) && watched) dodges = [null, [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
   // candidates: the wanted-velocity controls for several parameter choices, each with the possible dodges
-  const params = phase === 'approach'
+  const params = phase === 'guard' ? [0.5, 1, 1.5].map((k) => ({ phase, k }))
+    : phase === 'approach'
     ? [0.6, 1, 1.4].map((k) => ({ phase, close: Z.APP_CLOSE * k }))
     : [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2].flatMap((rot) => [0.5, 1, 1.6].map((k) => ({ phase, hold: Z.HOLD, cross: Z.CROSS * k, perpRot: rot })));
   const cands = [];
   for (const p of params) {
-    const vW = wantedVelocity(me, tEnd, target, p, Z);
+    const vW = p.phase === 'guard' ? guardVelocity(me, opts.guard, p.k, Z) : wantedVelocity(me, tEnd, target, p, Z);
     for (const dg of dodges) {
       const c0 = thrustFor(me, vW, aimDir);
       if (dg) { c0.strafe = dg[0]; c0.vert = dg[1]; }
@@ -130,6 +162,7 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
       }
       for (const fp of fPaths) { const dF = S.len(S.sub(fp[fi].pos, e.pos)); if (dF < W.spacingDist) sc -= w * (W.spacingDist - dF) * W.spacing; }
       if (S.len(e.pos) > S.SCRAMBLE.BOUNDS_RADIUS) sc -= w * (S.len(e.pos) - S.SCRAMBLE.BOUNDS_RADIUS);
+      if (Z.W_FLAK) for (const b of flakBombers) { const d = S.len(S.sub(hPaths[b.id][fi].pos, e.pos)); if (d < flakReach) sc -= w * Z.W_FLAK * (1 - d / flakReach); }
     }
     // the velocity goal, at the end of the turn (dodge legs are exempt: they deliberately go off-plan for a turn)
     if (!cand.dg) sc -= S.len(S.sub(path[S.FRAMES_PER_TURN].vel, cand.vW)) * Z.W_VEL;

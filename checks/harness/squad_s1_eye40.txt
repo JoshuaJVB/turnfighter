@@ -1,0 +1,37 @@
+  50/240 matches, 44 s
+  100/240 matches, 75 s
+  150/240 matches, 100 s
+  200/240 matches, 129 s
+bombers current   A = checks/ai_squad_noesc.js   B = ai_zerog.js   seeds tune-0..39, sides swapped, rocks on, max 45 turns, 240 matches in 155 s
+
+== instant3v3: 80 matches (40 pairs)
+  A score 50.0% ± 8.8  (Elo 0, 95% -62..62)   A W/D/L 39/2/39   draw rate 3%
+  side a won 33, side b won 45, draws 2; mean turns 23.0
+  A: shots 560, hit ratio 1.5%, kills 1.90, flak hits 0.0, first shot t1.1 (never 0), first hit t5.3 (never 1), exposed 13.0 s, joust 1.8 s, range 689 m, rock hits 0.03, joust kills 64/152, pred err 97.1 m, focus 1.18
+  B: shots 575, hit ratio 1.6%, kills 2.13, flak hits 0.0, first shot t1.1 (never 0), first hit t5.2 (never 1), exposed 14.5 s, joust 1.8 s, range 688 m, rock hits 0.04, joust kills 63/170, pred err 99.2 m, focus 2.34
+  A modes: approach 14%, dodge out 13%, dodge back 13%, close 60%
+  B modes: dodge out 15%, dodge back 15%, close 61%, approach 9%
+  A gun hit range: median 445 m, 90% 859 m, beyond 800 m 11% (677 hits)
+  B gun hit range: median 448 m, 90% 812 m, beyond 800 m 10% (732 hits)
+  draw seeds (first 8): tune-2 tune-13
+
+== intercept: 80 matches (40 pairs)
+  A score 46.3% ± 6.5  (Elo -26, 95% -72..19)   A W/D/L 37/0/43   draw rate 0%
+  side a won 71, side b won 9, draws 0; mean turns 12.5
+  A: shots 313, hit ratio 5.8%, kills 1.65, flak hits 4.6, first shot t1.2 (never 0), first hit t3.1 (never 0), exposed 3.1 s, joust 0.2 s, range 776 m, rock hits 0.06, joust kills 32/132, pred err 81.3 m, focus 1.25
+  B: shots 317, hit ratio 5.5%, kills 1.66, flak hits 4.7, first shot t1.3 (never 0), first hit t2.9 (never 0), exposed 4.7 s, joust 0.2 s, range 785 m, rock hits 0.06, joust kills 32/133, pred err 82.7 m, focus 2.22
+  A modes: approach 19%, dodge out 18%, dodge back 18%, close 45%
+  B modes: approach 15%, dodge out 21%, dodge back 21%, close 43%
+  A gun hit range: median 580 m, 90% 1036 m, beyond 800 m 17% (1462 hits)
+  B gun hit range: median 601 m, 90% 1073 m, beyond 800 m 18% (1407 hits)
+
+== escort: 80 matches (40 pairs)
+  A score 43.8% ± 6.3  (Elo -44, 95% -89..0)   A W/D/L 35/0/45   draw rate 0%
+  side a won 11, side b won 69, draws 0; mean turns 11.3
+  A: shots 397, hit ratio 3.5%, kills 1.60, flak hits 3.6, first shot t1.2 (never 0), first hit t2.7 (never 0), exposed 4.5 s, joust 0.2 s, range 786 m, rock hits 0.06, joust kills 21/128, pred err 88.4 m, focus 1.37
+  B: shots 411, hit ratio 3.5%, kills 1.89, flak hits 4.6, first shot t1.2 (never 0), first hit t2.6 (never 0), exposed 5.9 s, joust 0.2 s, range 789 m, rock hits 0.06, joust kills 28/151, pred err 88.9 m, focus 3.20
+  A modes: approach 19%, dodge out 20%, dodge back 20%, close 42%
+  B modes: approach 15%, dodge out 23%, dodge back 23%, close 39%
+  A gun hit range: median 562 m, 90% 1145 m, beyond 800 m 25% (1116 hits)
+  B gun hit range: median 618 m, 90% 1143 m, beyond 800 m 30% (1157 hits)
+per-match results: checks\harness\squad_s1_eye40.json

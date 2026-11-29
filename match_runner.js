@@ -29,6 +29,8 @@ export const METRICS = {
   meanRange: 'mean distance from each of this team\'s fighters to its nearest hostile (m)',
   rockImpacts: 'times this team\'s ships hit a rock',
   joustKills: 'kills by this team where the victim had the killer within 10 deg of its own nose',
+  hitRanges: 'range (m) of every gun hit by the fighters of this team, shooter to target at the hit frame',
+  focus: 'mean over turns of the most fighters of this team on one target (dogpiling)',
   modes: 'pilot-mode turns by this team (planners that report a mode)',
   predErr: 'mean metres between where opponents assumed this team\'s ships would end the turn (repeat last controls) and where they did end',
 };
@@ -38,7 +40,7 @@ const angDeg = (a, b) => Math.acos(Math.max(-1, Math.min(1, S.dot(a, b)))) * 180
 
 function emptyMetrics() {
   return { shots: 0, hits: 0, hitsFlak: 0, damage: 0, kills: 0, firstShotTurn: null, firstHitTurn: null, exposedS: 0, mutualS: 0,
-    rangeSum: 0, rangeN: 0, rockImpacts: 0, joustKills: 0, predErrSum: 0, predErrN: 0, modes: {} };
+    rangeSum: 0, rangeN: 0, rockImpacts: 0, joustKills: 0, predErrSum: 0, predErrN: 0, modes: {}, focusSum: 0, focusN: 0, hitRanges: [] };
 }
 
 export function runMatch({ scenario, seed, rocks = true, approach = 'random', distance = 'medium', planners, maxTurns = 45 }) {
@@ -57,9 +59,15 @@ export function runMatch({ scenario, seed, rocks = true, approach = 'random', di
     for (const me of live('a').concat(live('b'))) {
       const foe = me.team === 'a' ? 'b' : 'a';
       const r = planners[me.team](me, live(foe), live(me.team).filter((f) => f.id !== me.id), last,
-        { targetId: targets[me.id], exit: exits[me.id], rngKey: `${seed}:${turn}:${me.id}`, mem: (mem[me.id] ??= {}) });
+        { targetId: targets[me.id], exit: exits[me.id], rngKey: `${seed}:${turn}:${me.id}`, mem: (mem[me.id] ??= {}), sideMem: (mem['side:' + me.team] ??= {}) });
       cmds[me.id] = r.cmd; targets[me.id] = r.targetId;
       if (r.mode) M[me.team].modes[r.mode] = (M[me.team].modes[r.mode] ?? 0) + 1;
+    }
+    for (const tm of ['a', 'b']) {
+      const c = {};
+      for (const s of live(tm)) if (!isBomber(s) && targets[s.id]) c[targets[s.id]] = (c[targets[s.id]] ?? 0) + 1;
+      const mx = Math.max(0, ...Object.values(c));
+      if (mx) { M[tm].focusSum += mx; M[tm].focusN++; }
     }
     // what the opponents assumed: every ship repeats last turn's controls
     const assumedEnd = {};
@@ -101,7 +109,11 @@ function measureTurn(M, out, team, turn, scBefore, assumedEnd) {
     if (e.type !== 'hit') continue;
     const tm = team[e.by]; if (!tm) continue;
     const shooter = byId(0, e.by);
-    if (e.flak) M[tm].hitsFlak++; else if (shooter && !isBomber(shooter)) M[tm].hits++;
+    if (e.flak) M[tm].hitsFlak++; else if (shooter && !isBomber(shooter)) {
+      M[tm].hits++;
+      const a = byId(e.frame, e.by), b = byId(e.frame, e.on);
+      if (a && b) M[tm].hitRanges.push(Math.round(S.len(S.sub(b.pos, a.pos))));
+    }
     M[tm].damage += e.damage;
     if (M[tm].firstHitTurn == null) M[tm].firstHitTurn = turn;
     const before = hpNow[e.on]; hpNow[e.on] = before - e.damage;
@@ -147,7 +159,7 @@ function finish(M) {
     o[tm] = { shots: x.shots, hits: x.hits, hitsFlak: x.hitsFlak, damage: +x.damage.toFixed(2), kills: x.kills,
       firstShotTurn: x.firstShotTurn, firstHitTurn: x.firstHitTurn, exposedS: +x.exposedS.toFixed(1), mutualS: +x.mutualS.toFixed(1),
       meanRange: x.rangeN ? Math.round(x.rangeSum / x.rangeN) : null, rockImpacts: x.rockImpacts, joustKills: x.joustKills,
-      predErr: x.predErrN ? +(x.predErrSum / x.predErrN).toFixed(1) : null, modes: x.modes };
+      predErr: x.predErrN ? +(x.predErrSum / x.predErrN).toFixed(1) : null, modes: x.modes, focus: x.focusN ? +(x.focusSum / x.focusN).toFixed(2) : null, hitRanges: x.hitRanges };
   }
   return o;
 }

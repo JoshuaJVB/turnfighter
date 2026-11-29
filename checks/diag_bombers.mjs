@@ -5,7 +5,7 @@
 import * as S from '../sim.js';
 import { buildMatch } from '../spawn.js';
 import { SCENARIOS } from '../data/scenarios.js';
-const ALL = { v1: (await import('../ai.js')).planShip, v2: (await import('../ai_zerog.js')).planShip };
+const ALL = { v1: (await import('../ai.js')).planShip, v2: (await import('../ai_zerog.js')).planShip, v3: (await import('../ai_squad.js')).planShip };
 const AIs = process.env.ONLY ? { [process.env.ONLY]: ALL[process.env.ONLY] } : ALL;
 // levers (env LEVER, comma list): reach=<flak life s> | lead | jink=<m/s>
 import { WEAPONS } from '../data/weapons.js';
@@ -17,10 +17,13 @@ for (const l of (process.env.LEVER || '').split(',').filter(Boolean)) {
   else if (k === 'jink') BOMBER.jink = +v;
   else if (k === 'hp') S.defOf({ type: 'bomber' }).hp = +v;
   else if (k === 'rate') WEAPONS.flak.rate = +v;
+  else if (k === 'preset') (await import('../tuning.js')).applyBomberPreset(v || undefined);
   else if (k === 'nimble') for (const m of S.defOf({ type: 'bomber' }).mounts) { m.azRate *= +v; m.elRate *= +v; m.azRateFiring = 1; m.elRateFiring = 1; }
 }
 if (process.env.LEVER) console.log(`levers: ${process.env.LEVER} (flak life ${WEAPONS.flak.life} s = reach ${(WEAPONS.flak.life * WEAPONS.flak.speed).toFixed(0)} m)`);
 const N = +(process.argv[2] ?? 20);
+// ZGW (JSON): pilot overrides for the ATTACKING side only (side a in intercept), e.g. flak-awareness options
+const ZG_A = process.env.ZGW ? JSON.parse(process.env.ZGW) : undefined;
 const isB = (s) => S.defOf(s).role === 'bomber';
 for (const [name, P] of Object.entries(AIs)) {
   const tot = { life: [], escaped: 0, killed: 0, dmgOnB: 0, dmgOnBRanges: [], shells: 0, bursts: 0, miss: [], flakDmg: 0, inReach: 0, samples: 0, turns: 0, attackersLost: 0, killedByFlak: 0, killedByEscort: 0, killedByRock: 0 };
@@ -33,7 +36,7 @@ for (const [name, P] of Object.entries(AIs)) {
     for (t = 1; t <= 45; t++) {
       const live = (tm) => world.ships.filter((s) => s.team === tm && s.hp > 0), cmds = {};
       if (!live('b').some(isB) || !live('a').length) break;
-      for (const me of live('a').concat(live('b'))) { const r = P(me, live(me.team === 'a' ? 'b' : 'a'), live(me.team).filter((x) => x !== me), last, { targetId: tg[me.id], exit: exits[me.id], rngKey: `${seed}:${t}:${me.id}`, mem: (mem[me.id] ??= {}) }); cmds[me.id] = r.cmd; tg[me.id] = r.targetId; }
+      for (const me of live('a').concat(live('b'))) { const r = P(me, live(me.team === 'a' ? 'b' : 'a'), live(me.team).filter((x) => x !== me), last, { targetId: tg[me.id], exit: exits[me.id], rngKey: `${seed}:${t}:${me.id}`, mem: (mem[me.id] ??= {}), sideMem: (mem['side:' + me.team] ??= {}), zg: (me.team === 'a' ? ZG_A : undefined) }); cmds[me.id] = r.cmd; tg[me.id] = r.targetId; }
       const scB = Object.fromEntries(world.ships.filter(isB).map((s) => [s.id, s.sc]));
       const out = S.resolveTurn(world, cmds);
       for (const s of out.world.ships.filter(isB)) tot.shells += s.sc - (scB[s.id] ?? 0);

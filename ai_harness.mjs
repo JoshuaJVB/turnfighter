@@ -19,7 +19,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 if (isMainThread) await main(); else await worker();
 
 function args() {
-  const a = { A: 'ai.js', B: 'ai_versions/v0.js', scenarios: 'instant3v3,intercept,escort', pairs: 100, rocks: 'on', set: 'tune', maxTurns: 45, workers: Math.max(1, os.cpus().length - 2), out: null };
+  const a = { bombers: 'current', A: 'ai.js', B: 'ai_versions/v0.js', scenarios: 'instant3v3,intercept,escort', pairs: 100, rocks: 'on', set: 'tune', maxTurns: 45, workers: Math.max(1, os.cpus().length - 2), out: null };
   const v = process.argv.slice(2);
   for (let i = 0; i < v.length; i += 2) a[v[i].replace(/^--/, '')] = v[i + 1];
   a.pairs = +a.pairs; a.maxTurns = +a.maxTurns; a.workers = +a.workers;
@@ -42,7 +42,7 @@ async function main() {
     const n = Math.min(o.workers, jobs.length);
     let finished = 0;
     for (let w = 0; w < n; w++) {
-      const wk = new Worker(fileURLToPath(import.meta.url), { workerData: { A: path.resolve(HERE, o.A), B: path.resolve(HERE, o.B), rocks: o.rocks === 'on', maxTurns: o.maxTurns } });
+      const wk = new Worker(fileURLToPath(import.meta.url), { workerData: { A: path.resolve(HERE, o.A), B: path.resolve(HERE, o.B), rocks: o.rocks === 'on', maxTurns: o.maxTurns, bombers: o.bombers, env: { SQW: process.env.SQW, ZGW: process.env.ZGW, AIW: process.env.AIW } } });
       const feed = () => { if (next < jobs.length) wk.postMessage(jobs[next++]); else { wk.postMessage(null); } };
       wk.on('message', (r) => { results.push(r); doneN++; if (doneN % 50 === 0) process.stderr.write(`  ${doneN}/${jobs.length} matches, ${((Date.now() - t0) / 1000).toFixed(0)} s\n`); feed(); });
       wk.on('error', reject);
@@ -54,7 +54,7 @@ async function main() {
   fs.mkdirSync(path.join(HERE, 'checks', 'harness'), { recursive: true });
   const outFile = path.join(HERE, 'checks', 'harness', `${o.out}.json`);
   fs.writeFileSync(outFile, JSON.stringify({ args: o, seconds: secs, results }, null, 1));
-  console.log(`A = ${o.A}   B = ${o.B}   seeds ${o.set}-0..${o.pairs - 1}, sides swapped, rocks ${o.rocks}, max ${o.maxTurns} turns, ${results.length} matches in ${secs.toFixed(0)} s`);
+  console.log(`bombers ${o.bombers}   A = ${o.A}   B = ${o.B}   seeds ${o.set}-0..${o.pairs - 1}, sides swapped, rocks ${o.rocks}, max ${o.maxTurns} turns, ${results.length} matches in ${secs.toFixed(0)} s`);
   for (const sc of o.scenarios.split(',')) summarise(sc, results.filter((r) => r.sc === sc));
   console.log(`per-match results: ${path.relative(HERE, outFile)}`);
 }
@@ -81,7 +81,7 @@ function summarise(sc, rs) {
     const avg = (k) => { const v = ms.map((m) => m[k]).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN; };
     const never = (k) => ms.filter((m) => m[k] == null).length;
     const hr = ms.reduce((a, m) => a + m.hits, 0) / Math.max(1, ms.reduce((a, m) => a + m.shots, 0));
-    console.log(`  ${ver}: shots ${avg('shots').toFixed(0)}, hit ratio ${(hr * 100).toFixed(1)}%, kills ${avg('kills').toFixed(2)}, flak hits ${avg('hitsFlak').toFixed(1)}, first shot t${avg('firstShotTurn').toFixed(1)} (never ${never('firstShotTurn')}), first hit t${avg('firstHitTurn').toFixed(1)} (never ${never('firstHitTurn')}), exposed ${avg('exposedS').toFixed(1)} s, joust ${avg('mutualS').toFixed(1)} s, range ${avg('meanRange').toFixed(0)} m, rock hits ${avg('rockImpacts').toFixed(2)}, joust kills ${ms.reduce((a, m) => a + m.joustKills, 0)}/${ms.reduce((a, m) => a + m.kills, 0)}, pred err ${avg('predErr').toFixed(1)} m`);
+    console.log(`  ${ver}: shots ${avg('shots').toFixed(0)}, hit ratio ${(hr * 100).toFixed(1)}%, kills ${avg('kills').toFixed(2)}, flak hits ${avg('hitsFlak').toFixed(1)}, first shot t${avg('firstShotTurn').toFixed(1)} (never ${never('firstShotTurn')}), first hit t${avg('firstHitTurn').toFixed(1)} (never ${never('firstHitTurn')}), exposed ${avg('exposedS').toFixed(1)} s, joust ${avg('mutualS').toFixed(1)} s, range ${avg('meanRange').toFixed(0)} m, rock hits ${avg('rockImpacts').toFixed(2)}, joust kills ${ms.reduce((a, m) => a + m.joustKills, 0)}/${ms.reduce((a, m) => a + m.kills, 0)}, pred err ${avg('predErr').toFixed(1)} m, focus ${avg('focus').toFixed(2)}`);
   }
   for (const ver of ['A', 'B']) {
     const tot = {};
@@ -89,11 +89,18 @@ function summarise(sc, rs) {
     const all = Object.values(tot).reduce((a, b) => a + b, 0);
     if (all) console.log(`  ${ver} modes: ${Object.entries(tot).map(([k, n]) => `${k} ${(100 * n / all).toFixed(0)}%`).join(', ')}`);
   }
+  for (const ver of ['A', 'B']) {
+    const hr = rs.flatMap((r) => r.metrics[(r.aIs === 'A') === (ver === 'A') ? 'a' : 'b'].hitRanges ?? []).sort((x, y) => x - y);
+    if (hr.length) console.log(`  ${ver} gun hit range: median ${hr[Math.floor(hr.length / 2)]} m, 90% ${hr[Math.floor(hr.length * 0.9)]} m, beyond 800 m ${(100 * hr.filter((x) => x > 800).length / hr.length).toFixed(0)}% (${hr.length} hits)`);
+  }
   const draws = rs.filter((r) => r.winner === 'draw').map((r) => r.seed);
   if (draws.length) console.log(`  draw seeds (first 8): ${[...new Set(draws)].slice(0, 8).join(' ')}`);
 }
 
 async function worker() {
+  // bombers: 'current' (default) = the preset the game plays (tuning.js CURRENT), 'old' = the original bombers,
+  // or a preset name. Before 2026-11-29 the harness always ran the old bombers.
+  if (workerData.bombers !== 'old') { const T = await import('./tuning.js'); T.applyBomberPreset(workerData.bombers === 'current' ? T.CURRENT : workerData.bombers); }
   const { runMatch } = await import('./match_runner.js');
   const { SCENARIOS } = await import('./data/scenarios.js');
   const A = (await import(pathToFileURL(workerData.A).href)).planShip;
