@@ -38,7 +38,7 @@ export const V0_WEIGHTS = {
 // Returns { cmd, targetId }.
 export function searchManeuver(me, hostiles, friends, assumedCmds, opts = {}) {
   // Bombers don't dogfight: they hold a course for their exit point; their turrets fight on their own (sim.js).
-  if (S.defOf(me).role === 'bomber') return planBomber(me, opts.exit);
+  if (S.defOf(me).role === 'bomber') return planBomber(me, opts.exit, opts);
   const samples = opts.samples ?? 160;
   const W = opts.weights ?? V0_WEIGHTS;
   const rnd = makeRng(opts.rngKey ?? `${me.id}:${me.t}`), r11 = () => rnd() * 2 - 1;
@@ -211,7 +211,10 @@ export function planPilot(me, hostiles, friends, assumedCmds, opts = {}) {
 // Bomber: hold a cruise velocity toward the exit (no drag in space, so it must burn to correct, then coast).
 // Nose goes along the needed velocity change; once on course it points at the exit and coasts. No guns of its own.
 const BOMBER_CRUISE = 60; // m/s, placeholder
-export function planBomber(me, exit) {
+// BOMBER.jink (experiment switch, default 0 = off): each turn the bomber adds a random sideways velocity of this many
+// m/s to its course and fires its RCS fully in a random sideways direction, so attackers can't count on a straight line.
+export const BOMBER = { jink: 0 };
+export function planBomber(me, exit, opts = {}) {
   if (!exit) return { cmd: { ...S.neutralControls() }, targetId: null };
   let dir = S.norm(S.sub(exit, me.pos));
   for (const k of S.getRocks()) { // steer around a rock that sits on the way within 600 m
@@ -220,9 +223,17 @@ export function planBomber(me, exit) {
     const off = S.sub(to, S.scl(dir, along)), miss = S.len(off), need = k.r + S.defOf(me).radius + 40;
     if (miss < need) dir = S.norm(S.sub(dir, S.scl(miss > 1e-3 ? S.scl(off, 1 / miss) : [0, 1, 0], (need - miss) / along)));
   }
-  const dv = S.sub(S.scl(dir, BOMBER_CRUISE), me.vel), need = S.len(dv);
-  if (need < 3) return { cmd: { ...aimCommand(me, dir, S.neutralControls()), roll: 0 }, targetId: null };
+  let vWant = S.scl(dir, BOMBER_CRUISE), jinkRcs = null;
+  if (BOMBER.jink) {
+    const rnd = makeRng((opts.rngKey ?? `${me.id}:${me.t}`) + ':jink'), a = rnd() * Math.PI * 2;
+    const side = S.norm(S.cross(dir, Math.abs(dir[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), up = S.cross(side, dir);
+    vWant = S.add(vWant, S.add(S.scl(side, Math.cos(a) * BOMBER.jink), S.scl(up, Math.sin(a) * BOMBER.jink)));
+    jinkRcs = [rnd() < 0.5 ? -1 : 1, rnd() < 0.5 ? -1 : 1];
+  }
+  const dv = S.sub(vWant, me.vel), need = S.len(dv);
+  const rcs = (c) => (jinkRcs ? { ...c, strafe: jinkRcs[0], vert: jinkRcs[1] } : c);
+  if (need < 3) return { cmd: rcs({ ...aimCommand(me, dir, S.neutralControls()), roll: 0 }), targetId: null };
   const facing = S.dot(S.fwdOf(me.q), S.norm(dv)); // only burn once the nose is roughly along the correction
   const main = facing > 0.9 ? clamp(need / 15, 0.15, 1) : 0;
-  return { cmd: { ...aimCommand(me, S.norm(dv), { ...S.neutralControls(), main }), roll: 0 }, targetId: null };
+  return { cmd: rcs({ ...aimCommand(me, S.norm(dv), { ...S.neutralControls(), main }), roll: 0 }), targetId: null };
 }

@@ -6,6 +6,7 @@ import { buildMatch, APPROACHES, DISTANCES } from './spawn.js';
 import { evaluate } from './objectives.js';
 import { createFx } from './fx.js';
 import { createRecorder, download as downloadMatch, codeHash } from './matchrec.js';
+import { applyBomberPreset, CURRENT as BOMBER_CURRENT } from './tuning.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // ---------------- palette (Scramble StreamingAssets/Config/Palette*.txt) ----------------
@@ -328,6 +329,10 @@ function spawnFlash(p, ev) { fx.spawn(ev ?? { type: 'hit', pos: p }); }
 // The weapon a ship aims with its nose (first fixed mount), for lead / firing-aid maths.
 function noseWeapon(ship) { const m = ship && S.defOf(ship).mounts.find((x) => x.type === 'fixed'); return S.WEAPONS[m ? m.weapon : 'gun']; }
 const URLP = new URLSearchParams(location.search);
+// bomber defence preset under test (tuning.js); ?bombers=old plays the previous bombers
+const BOMBER_PRESET = URLP.get('bombers') !== 'old';
+if (BOMBER_PRESET) applyBomberPreset();
+console.log(`[bombers] ${BOMBER_PRESET ? 'preset: turret lead, 1440 m flak, 1 shell/s, turrets x1.1, jinking' : 'old bombers'}`);
 let scenarioKey = SCENARIOS[URLP.get('scenario')] ? URLP.get('scenario') : 'instant3v3';
 // approach: 'random' or a key of APPROACHES; distance: near / medium / far; seed: any string (same seed = same start)
 const match = { approach: URLP.get('approach') || 'random', distance: URLP.get('distance') || 'medium', seed: URLP.get('seed') || null, rocks: URLP.get('rocks') !== '0' };
@@ -366,7 +371,7 @@ function newGame() {
   matchInfo = buildMatch(SCENARIOS[scenarioKey], { approach: match.approach, distance: match.distance, seed, rocks: match.rocks });
   S.setRocks(matchInfo.rocks); drawRocks(matchInfo.rocks);
   // approach is stored as the SETTING (e.g. 'random'), not the resolved type: buildMatch draws from the seed to resolve it
-  recorder = createRecorder({ game: CODE, scenario: scenarioKey, seed, approach: match.approach, approachResolved: matchInfo.approach, distance: match.distance, rocks: match.rocks,
+  recorder = createRecorder({ game: CODE, bombers: BOMBER_PRESET ? BOMBER_CURRENT : 'old', scenario: scenarioKey, seed, approach: match.approach, approachResolved: matchInfo.approach, distance: match.distance, rocks: match.rocks,
     ships: matchInfo.ships.map((e) => ({ id: e.id, team: e.side, type: e.type })) });
   planStart = performance.now();
   world = buildWorld(matchInfo.ships);

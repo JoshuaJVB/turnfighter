@@ -1,0 +1,7 @@
+levers: reach=3.2,lead,jink=15,rate=1,nimble=1.1 (flak life 3.2 s = reach 1440 m)
+== v2 on both sides, intercept, 80 seeds
+  bombers: killed 145, escaped 0; median bomber life 5 turns; attackers lost 1.36 / 3 per match
+  gun damage on bombers 23.1 per match, dealt from range median 780 m (10%-90%: 446-1243 m)
+  turrets: 18 shells/match, 18 bursts; burst miss distance median 87 m (10%: 25 m; blast 60 m); flak damage 4.14 per match
+  attackers killed by: flak 81, escort guns 27, rocks 1 (over 80 matches)
+  attacker time within turret reach of a live bomber: 86%

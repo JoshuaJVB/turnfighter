@@ -226,6 +226,9 @@ export function segmentHits(bPos, bVel, tPos, tVel, dt, radius) {
 }
 
 // Lead point: where to aim so a round fired now meets a target that coasts at constant velocity.
+// Tuning switches for experiments (checks/diag_bombers.mjs). Defaults = the game as it is.
+export const TUNE = { turretLead: false };
+
 export function leadPoint(shooter, target, speed = GUN.SPEED, life = GUN.LIFE) {
   const rp = sub(target.pos, shooter.pos), rv = sub(target.vel, shooter.vel);
   // |rp + rv t| = GUN.SPEED * t
@@ -298,10 +301,13 @@ export function resolveTurn(world, cmds) {
           const tgt = foes.length ? foes.reduce((x, y) => (len(sub(x.pos, tp)) < len(sub(y.pos, tp)) ? x : y)) : null;
           let [az, el] = n.ta[k];
           let trigger = false;
+          // aim point: where the target IS (Scramble's turrets), or with TUNE.turretLead where its shell will meet it
+          const L = tgt && TUNE.turretLead ? leadPoint({ pos: tp, vel: n.vel }, tgt, w.speed, w.life) : null;
+          const aimAt = L ? L.point : tgt?.pos;
           if (tgt) {
-            const [taz, tel] = turretAzEl(n, mount, tgt.pos);
+            const [taz, tel] = turretAzEl(n, mount, aimAt);
             const daz = taz - az, del = tel - el;
-            trigger = Math.hypot(daz, del) < mount.fireError && len(sub(tgt.pos, tp)) <= weaponReach(w) && !segmentRock(tp, sub(tgt.pos, tp));
+            trigger = Math.hypot(daz, del) < mount.fireError && len(sub(aimAt, tp)) <= weaponReach(w) && !segmentRock(tp, sub(aimAt, tp));
             const azRate = mount.azRate * (trigger ? mount.azRateFiring ?? 1 : 1), elRate = mount.elRate * (trigger ? mount.elRateFiring ?? 1 : 1);
             az += Math.sign(daz) * Math.min(Math.abs(daz), azRate * dt);
             el += Math.sign(del) * Math.min(Math.abs(del), elRate * dt);
@@ -309,7 +315,7 @@ export function resolveTurn(world, cmds) {
             el = Math.max(mount.elMin, Math.min(mount.elMax, el));
           }
           n.ta[k] = [az, el];
-          if (trigger && n.wt[k] <= 0) { fireRound(n, mount, w, turretPos(n, mount), turretDir(n, mount, az, el), bullets, len(sub(tgt.pos, turretPos(n, mount)))); n.wt[k] = 1 / w.rate; }
+          if (trigger && n.wt[k] <= 0) { fireRound(n, mount, w, turretPos(n, mount), turretDir(n, mount, az, el), bullets, len(sub(aimAt, turretPos(n, mount)))); n.wt[k] = 1 / w.rate; }
         } else if (c.fire && n.wt[k] <= 0) {
           fireRound(n, mount, w, add(n.pos, qrot(n.q, mount.at)), fwdOf(n.q), bullets);
           n.wt[k] = 1 / w.rate;

@@ -5,3 +5,6 @@ Thumbs.db
 
 # AI harness per-match results (large; the .txt summaries are kept)
 checks/harness/*.json
+
+# your own match exports (local; not published)
+playtests/

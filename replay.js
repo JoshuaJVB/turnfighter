@@ -5,11 +5,14 @@ import * as S from './sim.js';
 import { buildMatch } from './spawn.js';
 import { SCENARIOS } from './data/scenarios.js';
 import { unpackCmd } from './matchrec.js';
+import { applyBomberPreset } from './tuning.js';
 
 const ESCAPE_RADIUS = 200; // main.js
 
 export function replayRecord(rec, { keepHist = false } = {}) {
   const m = rec.meta;
+  // matches played with the bomber preset need it for an exact re-run (records from before it existed have no field)
+  if (String(m.bombers ?? '').startsWith('preset')) applyBomberPreset(m.bombers);
   const info = buildMatch(SCENARIOS[m.scenario], { approach: m.approach, distance: m.distance, seed: m.seed, rocks: m.rocks });
   S.setRocks(info.rocks);
   let world = { ships: info.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase() })), bullets: [] };

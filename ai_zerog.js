@@ -61,7 +61,7 @@ function wantedVelocity(me, tgtEnd, tgt, p, Z) {
 }
 
 export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
-  if (S.defOf(me).role === 'bomber') return planBomber(me, opts.exit);
+  if (S.defOf(me).role === 'bomber') return planBomber(me, opts.exit, opts);
   if (!hostiles.length) return { cmd: { ...S.neutralControls() }, targetId: null };
   const mem = opts.mem ?? {};
   const Z = opts.zg ? { ...ZG, ...opts.zg } : ZG; // per-call overrides (sweeps) without touching the shared ZG
