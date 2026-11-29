@@ -13,7 +13,7 @@ export function replayRecord(rec, { keepHist = false } = {}) {
   const m = rec.meta;
   // matches played with the bomber preset need it for an exact re-run (records from before it existed have no field)
   if (String(m.bombers ?? '').startsWith('preset')) applyBomberPreset(m.bombers); else resetBomberPreset();
-  const info = buildMatch(SCENARIOS[m.scenario], { approach: m.approach, distance: m.distance, seed: m.seed, rocks: m.rocks });
+  const info = buildMatch(SCENARIOS[m.scenario], { approach: m.approach, distance: m.distance, seed: m.seed, rocks: m.rocks, map: m.map });
   S.setRocks(info.rocks);
   let world = { ships: info.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase() })), bullets: [] };
   const exits = Object.fromEntries(info.ships.filter((e) => e.exit).map((e) => [e.id, e.exit]));

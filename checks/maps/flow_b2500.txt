@@ -1,0 +1,36 @@
+
+== AI vs AI, instant3v3, map empty, 30 matches (medium/far alternating)
+fighters, distance from the start midpoint M (m) by turn: turn: median / p90  [mean along A->B, mean |out of plane|]
+  t1: 770 / 1021  [u -0, |w| 42] (900)
+  t2: 711 / 1024  [u -3, |w| 81] (900)
+  t3: 666 / 1105  [u -9, |w| 146] (900)
+  t5: 678 / 1390  [u -15, |w| 257] (892)
+  t8: 1041 / 2059  [u 0, |w| 421] (864)
+  t12: 2111 / 3334  [u 43, |w| 866] (767)
+  t16: 3220 / 4971  [u 293, |w| 1484] (604)
+  t20: 4338 / 5872  [u 779, |w| 2223] (410)
+  t30: 8213 / 10612  [u 1309, |w| 4883] (67)
+close fighting (opposing fighters within 800 m; 9780 samples), where the pair's midpoint is:
+  distance from M: p25 1015, median 2338, p75 3682, p90 5191
+  along A->B (0 = M, + = toward B start): p10 -2713, median 120, p90 3219; start distance 1650
+  off the A-B line (sideways+up, m): median 1398, p90 3563;  |out of plane| median 918
+  first close contact: turn median 4 (p10 2, p90 6)
+gun hits (523): distance from M median 2822, p90 6313; along A->B median 125
+  close fighting by distance from M: 0-500: 12%, 500-1000: 12%, 1000-1500: 11%, 1500-2000: 9%, 2000-2500: 9%, 2500-3000: 9%, 3000-3500: 9%, 3500-: 29%
+
+== your exports (instant3v3), 3 matches, turn starts only
+fighters, distance from the start midpoint M (m) by turn: turn: median / p90  [mean along A->B, mean |out of plane|]
+  t1: 767 / 797  [u -0, |w| 36] (18)
+  t2: 648 / 815  [u 32, |w| 50] (18)
+  t3: 471 / 968  [u 144, |w| 88] (18)
+  t5: 684 / 1485  [u 621, |w| 168] (16)
+  t8: 1352 / 2114  [u 1263, |w| 241] (12)
+  t12: 1852 / 2094  [u 1573, |w| 189] (5)
+  t16: 2173 / 2451  [u 1989, |w| 197] (5)
+close fighting (opposing fighters within 800 m; 107 samples), where the pair's midpoint is:
+  distance from M: p25 466, median 1632, p75 2150, p90 2455
+  along A->B (0 = M, + = toward B start): p10 13, median 1322, p90 2321; start distance 1533
+  off the A-B line (sideways+up, m): median 713, p90 978;  |out of plane| median 122
+  first close contact: turn median 4 (p10 3, p90 4)
+gun hits (0): distance from M median -, p90 -; along A->B median -
+  close fighting by distance from M: 0-500: 25%, 500-1000: 10%, 1000-1500: 12%, 1500-2000: 22%, 2000-2500: 21%, 2500-3000: 8%, 3000-3500: 1%, 3500-: 0%

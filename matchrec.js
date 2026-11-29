@@ -2,7 +2,7 @@
 // sim changes later. Kept small enough to share on Discord without Nitro (a 45-turn 3v3 is well under 100 KB).
 //
 // Format 'turnfighter-match' v1:
-//   meta:   game code hash, date, scenario, seed, approach, distance, rocks, ships [{id, team, type}],
+//   meta:   game code hash, date, scenario, seed, approach, distance, map (or rocks on/off before maps), ships [{id, team, type}],
 //           bombers (preset name), enemyGhosts ('truth' = enemy ghosts drawn from the AI's real orders; absent = the
 //           older 'repeats last turn' guess)
 //   turns:  one entry per resolved turn:
@@ -46,7 +46,7 @@ export function download(rec) {
 }
 
 // Hash of the game's own code, so a record says which version played it (a replay needs the same sim).
-export async function codeHash(files = ['sim.js', 'ai.js', 'ai_zerog.js', 'spawn.js', 'objectives.js', 'data/ships.js', 'data/weapons.js', 'data/scenarios.js']) {
+export async function codeHash(files = ['sim.js', 'ai.js', 'ai_zerog.js', 'spawn.js', 'objectives.js', 'data/ships.js', 'data/weapons.js', 'data/scenarios.js', 'data/maps.js']) {
   let h = 2166136261;
   for (const f of files) {
     const t = await (await fetch(f, { cache: 'no-store' })).text();

@@ -6,7 +6,9 @@ import { buildMatch, APPROACHES, DISTANCES } from './spawn.js';
 import { evaluate } from './objectives.js';
 import { createFx } from './fx.js';
 import { createRecorder, download as downloadMatch, codeHash } from './matchrec.js';
-import { applyBomberPreset, CURRENT as BOMBER_CURRENT } from './tuning.js';
+import { applyBomberPreset, resetBomberPreset, CURRENT as BOMBER_CURRENT } from './tuning.js';
+import { replayRecord } from './replay.js';
+import { MAPS, mapOf } from './data/maps.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // ---------------- palette (Scramble StreamingAssets/Config/Palette*.txt) ----------------
@@ -335,7 +337,7 @@ if (BOMBER_PRESET) applyBomberPreset();
 console.log(`[bombers] ${BOMBER_PRESET ? 'preset: turret lead, 1440 m flak, 1 shell/s, turrets x1.1, jinking' : 'old bombers'}`);
 let scenarioKey = SCENARIOS[URLP.get('scenario')] ? URLP.get('scenario') : 'instant3v3';
 // approach: 'random' or a key of APPROACHES; distance: near / medium / far; seed: any string (same seed = same start)
-const match = { approach: URLP.get('approach') || 'random', distance: URLP.get('distance') || 'medium', seed: URLP.get('seed') || null, rocks: URLP.get('rocks') !== '0' };
+const match = { approach: URLP.get('approach') || 'random', distance: URLP.get('distance') || 'medium', seed: URLP.get('seed') || null, rocks: URLP.get('rocks') !== '0', map: MAPS[URLP.get('map')] ? URLP.get('map') : null };
 let matchInfo = null;                     // what spawn.js actually built (approach chosen, seed, start list)
 let exits = {}, escaped = [];            // bomber exit points (from the scenario) and ships that got out
 const ESCAPE_RADIUS = 200;               // m from its exit point: the bomber has escaped and leaves the fight
@@ -368,16 +370,16 @@ function targetShip(id = sel) {
 function newGame() {
   clearViews();
   const seed = match.seed ?? String(Math.floor(Math.random() * 1e9));
-  matchInfo = buildMatch(SCENARIOS[scenarioKey], { approach: match.approach, distance: match.distance, seed, rocks: match.rocks });
+  matchInfo = buildMatch(SCENARIOS[scenarioKey], { approach: match.approach, distance: match.distance, seed, map: mapOf(match) });
   S.setRocks(matchInfo.rocks); drawRocks(matchInfo.rocks);
   // approach is stored as the SETTING (e.g. 'random'), not the resolved type: buildMatch draws from the seed to resolve it
   recorder = createRecorder({ game: CODE, bombers: BOMBER_PRESET ? BOMBER_CURRENT : 'old', enemyGhosts: 'truth', // AI plans first; red ghosts = its real orders (2026-11-29)
-    scenario: scenarioKey, seed, approach: match.approach, approachResolved: matchInfo.approach, distance: match.distance, rocks: match.rocks,
+    scenario: scenarioKey, seed, approach: match.approach, approachResolved: matchInfo.approach, distance: match.distance, map: matchInfo.map,
     ships: matchInfo.ships.map((e) => ({ id: e.id, team: e.side, type: e.type })) });
   planStart = performance.now();
   world = buildWorld(matchInfo.ships);
   exits = Object.fromEntries(matchInfo.ships.filter((e) => e.exit).map((e) => [e.id, e.exit])); escaped = [];
-  console.log(`[match] ${scenarioKey}, approach ${matchInfo.approach}, distance ${match.distance}, seed ${seed}, rocks ${matchInfo.rocks.length}`);
+  console.log(`[match] ${scenarioKey}, approach ${matchInfo.approach}, distance ${match.distance}, map ${matchInfo.map}, seed ${seed}, rocks ${matchInfo.rocks.length}`);
   world.ships.forEach(makeView);
   cmds = {}; lastCmds = {}; targets = {}; aiTargets = {}; aiMem = {};
   for (const s of world.ships) { lastCmds[s.id] = { ...S.neutralControls(), main: 0.3 }; if (commandable(s)) cmds[s.id] = { ...lastCmds[s.id] }; }
@@ -571,6 +573,7 @@ function startMatchReplay() {
   for (const vw of Object.values(views)) setRibbon(vw.hist, [], 1, 0, 0);
 }
 function exitMatchReplay() {
+  if (loadedReplay) { loadedReplay = null; mr = null; document.getElementById('mrbar').style.display = 'none'; document.getElementById('cockpit').style.display = ''; newGame(); showMenu(); return; }
   mr = null; phase = 'planning';
   document.getElementById('mrbar').style.display = 'none'; document.getElementById('cockpit').style.display = '';
   // back to how the match ended
@@ -611,6 +614,45 @@ function matchReplayFrame(dt) {
   document.getElementById('mrPlay').textContent = mr.playing ? 'Pause' : 'Play';
   return { states, a: fol ?? states[0] };
 }
+// ---- saved replays: load an exported match file and watch it in the full-match replay viewer ----
+// The file holds the seed and every turn's orders; replay.js re-runs the match with the sim, no AI involved.
+// If the game code changed since the file was made (meta.game hash), the re-run can drift: we measure the drift
+// against the positions stored in the file and say so.
+let loadedReplay = null;
+async function loadReplayFile(file) {
+  let rec;
+  try { rec = JSON.parse(await file.text()); } catch { return replayNote(`Can't read ${file.name}: not a match file.`, true); }
+  if (rec?.format !== 'turnfighter-match' || !rec.meta || !Array.isArray(rec.turns) || !SCENARIOS[rec.meta.scenario]) return replayNote(`${file.name} isn't a Turnfighter match export.`, true);
+  if (!rec.turns.length) return replayNote(`${file.name} has no turns to show.`, true);
+  const m = rec.meta;
+  let res;
+  try { res = replayRecord(rec, { keepHist: true }); }
+  finally { if (BOMBER_PRESET) applyBomberPreset(); else resetBomberPreset(); } // replayRecord switched to the file's bombers
+  // set the scene up as that match (ships, rocks), then hand the re-run turns to the replay viewer
+  scenarioKey = m.scenario; Object.assign(match, { approach: m.approach, distance: m.distance, map: mapOf(m), seed: m.seed });
+  document.getElementById('menu').style.display = 'none';
+  newGame(); match.seed = null;
+  recorder = null;                                     // nothing to export: this isn't a match you're playing
+  matchLog = res.turns.map((t) => ({ hist: t.hist, events: t.events, turn: t.n }));
+  loadedReplay = { name: file.name, maxErr: res.maxErr, sameCode: m.game === CODE };
+  startMatchReplay();
+  const drift = res.maxErr > 1;
+  console.log(`[replay] ${file.name}: ${rec.turns.length} turns, ${m.scenario}, seed ${m.seed}, drift ${res.maxErr.toFixed(3)} m${m.game === CODE ? '' : ` (made with game ${m.game}, running ${CODE})`}`);
+  replayNote(`Replay: ${file.name}` + (drift ? ` - made with an older game version, ships drift up to ${res.maxErr.toFixed(0)} m from what really happened` : ''), drift);
+}
+function replayNote(text, warn = false) {
+  const el = document.getElementById('replayNote');
+  el.textContent = text; el.style.color = warn ? '#ffb070' : '#c9d6e6'; el.style.display = 'block';
+  clearTimeout(replayNote.t); replayNote.t = setTimeout(() => { el.style.display = 'none'; }, warn ? 9000 : 4000);
+}
+function pickReplayFile() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+  inp.onchange = () => { if (inp.files[0]) loadReplayFile(inp.files[0]); };
+  inp.click();
+}
+// drop a match file anywhere on the page to watch it
+addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+addEventListener('drop', (e) => { const f = e.dataTransfer?.files[0]; if (f) { e.preventDefault(); loadReplayFile(f); } });
 function replayLast() {
   if (phase !== 'planning' || !lastResult) return;
   replayingOld = true; startReplay(lastResult);
@@ -1124,12 +1166,13 @@ function showMenu() {
     <div class="mcards">${Object.entries(SCENARIOS).map(([k, sc]) => `<button class="mcard ${k === scenarioKey ? 'on' : ''}" data-k="${k}"><b>${sc.name}</b><span>${sc.blurb}</span></button>`).join('')}</div>
     <div class="mopts"><label>Approach <select id="mApproach"><option value="random">Random</option>${opt(APPROACHES, match.approach)}</select></label>
     <label>Distance <select id="mDistance">${opt(DISTANCES, match.distance)}</select></label>
-    <label><input type="checkbox" id="mRocks" ${match.rocks ? 'checked' : ''}> Asteroid cover</label></div>
-    <button class="go" id="mStart">START</button>${recorder?.rec.turns.length ? ` <button id="mExport" title="Save the match in progress as a small file you can share (for AI tuning)">Export current match (${recorder.rec.turns.length} turns)</button>` : ''}</div>`;
+    <label>Map <select id="mMap">${Object.entries(MAPS).filter(([k, mp]) => !mp.hidden || k === mapOf(match)).map(([k, mp]) => `<option value="${k}" ${k === mapOf(match) ? 'selected' : ''} title="${mp.blurb}">${mp.name}</option>`).join('')}</select></label></div>
+    <button class="go" id="mStart">START</button> <button id="mLoad" title="Watch a match file someone exported (or drop the file on the page)">Load replay</button>${recorder?.rec.turns.length ? ` <button id="mExport" title="Save the match in progress as a small file you can share (for AI tuning)">Export current match (${recorder.rec.turns.length} turns)</button>` : ''}</div>`;
   el.querySelectorAll('.mcard').forEach((b) => b.onclick = () => { scenarioKey = b.dataset.k; el.querySelectorAll('.mcard').forEach((x) => x.classList.toggle('on', x === b)); });
   el.querySelector('#mExport')?.addEventListener('click', exportMatch);
+  el.querySelector('#mLoad').onclick = pickReplayFile;
   el.querySelector('#mStart').onclick = () => {
-    match.approach = el.querySelector('#mApproach').value; match.distance = el.querySelector('#mDistance').value; match.rocks = el.querySelector('#mRocks').checked; match.seed = null;
+    match.approach = el.querySelector('#mApproach').value; match.distance = el.querySelector('#mDistance').value; match.map = el.querySelector('#mMap').value; match.seed = null;
     el.style.display = 'none'; newGame();
   };
   el.style.display = 'flex';
@@ -1141,4 +1184,4 @@ if (!URLP.get('scenario')) showMenu(); // straight into a match only from a deep
 cam.snapQ = true;
 requestAnimationFrame(frame);
 // debug handle for automated checks
-window.__tf = { get aiPlan() { return aiPlan; }, get lastFoeGap() { return lastFoeGap; }, get projs() { return projs; }, exportMatch, get recorder() { return recorder; }, get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };
+window.__tf = { get aiPlan() { return aiPlan; }, get lastFoeGap() { return lastFoeGap; }, get projs() { return projs; }, exportMatch, get recorder() { return recorder; }, get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, loadReplayFile, get loadedReplay() { return loadedReplay; }, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };

@@ -2,7 +2,7 @@
 // (A flies side a then side b), so spawn luck and scenario asymmetry cancel out. Runs matches on worker threads.
 //
 //   node ai_harness.mjs --A ai.js --B ai_versions/v0.js [--scenarios instant3v3,intercept,escort] [--pairs 100]
-//                       [--rocks on|off] [--set tune|test] [--maxTurns 45] [--workers 14] [--out name]
+//                       [--rocks on|off] [--map open|fields|bigrock|empty] [--set tune|test] [--maxTurns 45] [--workers 14] [--out name]
 //
 // Seeds: `${set}-${i}`. Keep 'tune' for trying things and 'test' for the final judgement (don't tune on test).
 // Score for A = (wins + draws/2) / games, with a 95% interval from the spread of the pair scores (pairs are
@@ -19,11 +19,11 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 if (isMainThread) await main(); else await worker();
 
 function args() {
-  const a = { bombers: 'current', A: 'ai.js', B: 'ai_versions/v0.js', scenarios: 'instant3v3,intercept,escort', pairs: 100, rocks: 'on', set: 'tune', maxTurns: 45, workers: Math.max(1, os.cpus().length - 2), out: null };
+  const a = { bombers: 'current', A: 'ai.js', B: 'ai_versions/v0.js', scenarios: 'instant3v3,intercept,escort', pairs: 100, rocks: 'on', map: null, set: 'tune', maxTurns: 45, workers: Math.max(1, os.cpus().length - 2), out: null };
   const v = process.argv.slice(2);
   for (let i = 0; i < v.length; i += 2) a[v[i].replace(/^--/, '')] = v[i + 1];
   a.pairs = +a.pairs; a.maxTurns = +a.maxTurns; a.workers = +a.workers;
-  a.out ??= `${path.basename(a.A, '.js')}_vs_${path.basename(a.B, '.js')}_${a.set}_rocks-${a.rocks}`;
+  a.out ??= `${path.basename(a.A, '.js')}_vs_${path.basename(a.B, '.js')}_${a.set}_${a.map ? 'map-' + a.map : 'rocks-' + a.rocks}`;
   return a;
 }
 
@@ -42,7 +42,7 @@ async function main() {
     const n = Math.min(o.workers, jobs.length);
     let finished = 0;
     for (let w = 0; w < n; w++) {
-      const wk = new Worker(fileURLToPath(import.meta.url), { workerData: { A: path.resolve(HERE, o.A), B: path.resolve(HERE, o.B), rocks: o.rocks === 'on', maxTurns: o.maxTurns, bombers: o.bombers, env: { SQW: process.env.SQW, ZGW: process.env.ZGW, AIW: process.env.AIW } } });
+      const wk = new Worker(fileURLToPath(import.meta.url), { workerData: { A: path.resolve(HERE, o.A), B: path.resolve(HERE, o.B), rocks: o.rocks === 'on', map: o.map, maxTurns: o.maxTurns, bombers: o.bombers, env: { SQW: process.env.SQW, ZGW: process.env.ZGW, AIW: process.env.AIW } } });
       const feed = () => { if (next < jobs.length) wk.postMessage(jobs[next++]); else { wk.postMessage(null); } };
       wk.on('message', (r) => { results.push(r); doneN++; if (doneN % 50 === 0) process.stderr.write(`  ${doneN}/${jobs.length} matches, ${((Date.now() - t0) / 1000).toFixed(0)} s\n`); feed(); });
       wk.on('error', reject);
@@ -54,7 +54,7 @@ async function main() {
   fs.mkdirSync(path.join(HERE, 'checks', 'harness'), { recursive: true });
   const outFile = path.join(HERE, 'checks', 'harness', `${o.out}.json`);
   fs.writeFileSync(outFile, JSON.stringify({ args: o, seconds: secs, results }, null, 1));
-  console.log(`bombers ${o.bombers}   A = ${o.A}   B = ${o.B}   seeds ${o.set}-0..${o.pairs - 1}, sides swapped, rocks ${o.rocks}, max ${o.maxTurns} turns, ${results.length} matches in ${secs.toFixed(0)} s`);
+  console.log(`bombers ${o.bombers}   A = ${o.A}   B = ${o.B}   seeds ${o.set}-0..${o.pairs - 1}, sides swapped, ${o.map ? 'map ' + o.map : 'rocks ' + o.rocks}, max ${o.maxTurns} turns, ${results.length} matches in ${secs.toFixed(0)} s`);
   for (const sc of o.scenarios.split(',')) summarise(sc, results.filter((r) => r.sc === sc));
   console.log(`per-match results: ${path.relative(HERE, outFile)}`);
 }
@@ -108,7 +108,7 @@ async function worker() {
   parentPort.on('message', (job) => {
     if (!job) { process.exit(0); }
     const planners = job.aIs === 'A' ? { a: A, b: B } : { a: B, b: A };
-    const r = runMatch({ scenario: SCENARIOS[job.sc], seed: job.seed, rocks: workerData.rocks, planners, maxTurns: workerData.maxTurns });
+    const r = runMatch({ scenario: SCENARIOS[job.sc], seed: job.seed, rocks: workerData.rocks, map: workerData.map ?? undefined, planners, maxTurns: workerData.maxTurns });
     parentPort.postMessage({ ...job, ...r });
   });
 }

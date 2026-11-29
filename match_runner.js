@@ -43,8 +43,8 @@ function emptyMetrics() {
     rangeSum: 0, rangeN: 0, rockImpacts: 0, joustKills: 0, predErrSum: 0, predErrN: 0, modes: {}, focusSum: 0, focusN: 0, hitRanges: [] };
 }
 
-export function runMatch({ scenario, seed, rocks = true, approach = 'random', distance = 'medium', planners, maxTurns = 45 }) {
-  const m = buildMatch(scenario, { approach, distance, seed, rocks });
+export function runMatch({ scenario, seed, rocks = true, map, approach = 'random', distance = 'medium', planners, maxTurns = 45, onTurn }) {
+  const m = buildMatch(scenario, { approach, distance, seed, rocks, map });
   S.setRocks(m.rocks);
   let world = { ships: m.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase() })), bullets: [] };
   const exits = Object.fromEntries(m.ships.filter((e) => e.exit).map((e) => [e.id, e.exit]));
@@ -75,6 +75,7 @@ export function runMatch({ scenario, seed, rocks = true, approach = 'random', di
     const scBefore = Object.fromEntries(world.ships.map((s) => [s.id, s.sc ?? 0]));
     const out = S.resolveTurn(world, cmds);
     measureTurn(M, out, team, turn, scBefore, assumedEnd);
+    onTurn?.(out, turn); // extra measurements (checks/map_stats.mjs)
     world = out.world;
     Object.assign(last, cmds);
     for (const sh of [...world.ships]) {

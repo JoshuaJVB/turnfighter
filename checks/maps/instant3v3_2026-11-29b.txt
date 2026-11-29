@@ -1,0 +1,4 @@
+instant3v3, 20 matches per map (seeds map-0..19), v2 vs v2, max 45 turns
+open     rocks  29 | LOS blocked  0.2% of 39231 close samples | gun hits 361, median 448 m | turns 24.5 | rock impacts 0, rock kills 0 | draws 1 | plan 11.0 ms/ship-turn
+belt     rocks 227 | LOS blocked  6.6% of 39729 close samples | gun hits 310, median 442 m | turns 27.1 | rock impacts 2, rock kills 0 | draws 1 | plan 58.1 ms/ship-turn
+bigrock  rocks 161 | LOS blocked  9.8% of 43116 close samples | gun hits 335, median 445 m | turns 30.1 | rock impacts 11, rock kills 4 | draws 0 | plan 42.2 ms/ship-turn

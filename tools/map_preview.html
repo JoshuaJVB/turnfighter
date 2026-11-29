@@ -1,0 +1,229 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Turnfighter map preview</title>
+<style>
+  body { margin:0; background:#070b12; color:#c9d6e6; font:12px system-ui, sans-serif; display:flex; height:100vh; }
+  #side { width:300px; padding:10px; overflow-y:auto; border-right:1px solid #1d3a5a; flex:none; }
+  #side h1 { font-size:14px; margin:0 0 4px; } #side p { margin:4px 0 10px; color:#8aa0b8; line-height:1.4; }
+  .row { margin:6px 0; } .row label { display:flex; justify-content:space-between; gap:6px; } .row input[type=range] { width:100%; }
+  .pair { display:flex; gap:6px; } .pair input { flex:1; }
+  select, button { background:#0f1a2a; color:#c9d6e6; border:1px solid #2b4a6e; border-radius:4px; padding:3px 6px; }
+  #main { flex:1; display:flex; flex-direction:column; min-width:0; }
+  #grid { display:grid; grid-template-columns:repeat(6, 1fr); gap:4px; padding:4px; flex:none; }
+  .cell { position:relative; background:#05080e; border:1px solid #13243a; border-radius:4px; cursor:pointer; }
+  .cell.on { border-color:#4da3ff; }
+  #view3d { flex:1; position:relative; min-height:0; }
+  #view3d canvas { display:block; width:100%; height:100%; }
+  #v3bar { position:absolute; left:8px; top:8px; display:flex; gap:6px; align-items:center; color:#8aa0b8; }
+  .cell canvas { width:100%; display:block; } .cell span { position:absolute; left:6px; top:4px; color:#8aa0b8; }
+  textarea { width:100%; height:120px; background:#05080e; color:#9fd0ff; border:1px solid #2b4a6e; font:11px monospace; }
+  .key { color:#8aa0b8; }
+</style></head>
+<body>
+<div id="side">
+  <h1>Map preview: Asteroid fields</h1>
+  <p>Top row: top-down maps from the game's own map generator (spawn.js), 6 seeds; click one to see it in 3D below
+  (same rock models as the game). Blue = your start, red = enemy
+  start (toward the top). Solid circle = arena edge (4 km), dotted = the old 1.5 km edge, grid squares = 500 m.
+  Lighter rocks are higher, darker lower. Move the sliders; when it looks right, copy the settings box to Claude.</p>
+  <div class="row"><label>Scenario <select id="sc"><option>instant3v3</option><option>intercept</option><option>escort</option></select></label></div>
+  <div class="row"><label>Approach <select id="ap"><option value="headon">Head-on</option><option value="random">Random</option><option value="crossing">Crossing</option><option value="merge">Merge</option><option value="bounced">Bounced</option><option value="pursuing">Pursuing</option></select></label></div>
+  <div class="row"><label>Distance <select id="di"><option value="near">Near</option><option value="medium" selected>Medium</option><option value="far">Far</option></select></label></div>
+  <div class="row"><button id="reseed">New seeds</button> <button id="reset">Reset sliders</button></div>
+  <div id="sliders"></div>
+  <div class="row key" id="stats"></div>
+  <div class="row">Settings (copy this):<textarea id="out" readonly></textarea></div>
+</div>
+<div id="main">
+  <div id="grid"></div>
+  <div id="view3d"><div id="v3bar"><span id="v3label"></span><button id="v3over">Overview</button><button id="v3pilot">From your start</button><button id="v3enemy">From enemy start</button>
+    <span>drag = turn, right-drag = pan, wheel = zoom</span></div></div>
+</div>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js", "three/addons/": "../vendor/jsm/" } }</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { buildMatch } from '../spawn.js';
+import { SCENARIOS } from '../data/scenarios.js';
+import { MAPS } from '../data/maps.js';
+import * as S from '../sim.js';
+
+const BASE = JSON.parse(JSON.stringify(MAPS.fields.features[0]));
+// slider specs: [key, label, min, max, step]; a key whose value is an array gets a min/max pair
+const SPEC = [
+  ['n', 'Areas (count)', 1, 9, 1], ['size', 'Area length (m)', 200, 3000, 50], ['aspect', 'Area width / length', 0.1, 1, 0.05],
+  ['spread', 'How far areas spread from the middle (m)', 300, 3900, 50], ['gap', 'Min open space between areas (m)', 0, 1000, 25],
+  ['vertical', 'Up/down spread of areas (0 = flat, 1 = all directions)', 0, 1, 0.05], ['tilt', 'Area tilt (0 = flat, 1 = any angle)', 0, 1, 0.05],
+  ['depth', 'Area depth / width (0 = sheet, 1 = as deep as wide)', 0.05, 1.5, 0.05],
+  ['knots', 'Clumps per area', 1, 20, 1], ['knotR', 'Clump radius (m)', 30, 500, 10], ['wander', 'How much the clump chain wanders', 0, 1.5, 0.05],
+  ['density', 'Clump density (x)', 0.1, 3, 0.05], ['perKm2', 'Rocks per km2 in a clump', 50, 3000, 25], ['scatter', 'Thin scatter between clumps (rocks per km2)', 0, 400, 5],
+  ['flat', 'Clump flatness (1 = round)', 0.1, 1, 0.05],
+  ['rMin', 'Smallest rock radius (m)', 3, 60, 1], ['rMax', 'Largest rock radius (m)', 10, 200, 5],
+  ['anchorChance', 'Chance a clump has a big anchor rock', 0, 1, 0.05], ['anchorR', 'Anchor rock radius (m)', 40, 300, 10],
+];
+let P = JSON.parse(JSON.stringify(BASE)), seedBase = 0;
+const sl = document.getElementById('sliders');
+function buildSliders() {
+  sl.innerHTML = '';
+  for (const [k, label, lo, hi, st] of SPEC) {
+    const v = P[k], isPair = Array.isArray(v), row = document.createElement('div'); row.className = 'row';
+    const show = () => (isPair ? `${P[k][0]} - ${P[k][1]}` : `${P[k]}`);
+    row.innerHTML = `<label><span>${label}</span><b>${show()}</b></label><div class="pair">` +
+      (isPair ? `<input type="range" min="${lo}" max="${hi}" step="${st}" value="${v[0]}"><input type="range" min="${lo}" max="${hi}" step="${st}" value="${v[1]}">`
+        : `<input type="range" min="${lo}" max="${hi}" step="${st}" value="${v}">`) + '</div>';
+    const ins = row.querySelectorAll('input'), b = row.querySelector('b');
+    ins.forEach((inp, i) => { inp.oninput = () => {
+      const x = +inp.value;
+      if (isPair) { P[k][i] = x; if (P[k][0] > P[k][1]) { P[k][1 - i] = x; ins[1 - i].value = x; } } else P[k] = x;
+      b.textContent = show(); schedule();
+    }; });
+    sl.appendChild(row);
+  }
+}
+const grid = document.getElementById('grid'), cells = [];
+let selected = 0;
+for (let i = 0; i < 6; i++) {
+  const d = document.createElement('div'); d.className = 'cell' + (i ? '' : ' on'); d.innerHTML = '<canvas width="500" height="500"></canvas><span></span>';
+  d.onclick = () => { selected = i; cells.forEach((c, j) => c.classList.toggle('on', j === i)); schedule(); };
+  grid.appendChild(d); cells.push(d);
+}
+let pending = 0; const schedule = () => { cancelAnimationFrame(pending); pending = requestAnimationFrame(draw); };
+function draw() {
+  const def = { features: [{ ...P, kind: 'areas' }] }, sc = SCENARIOS[document.getElementById('sc').value];
+  const counts = [], placed = [];
+  cells.forEach((cell, i) => {
+    const seed = `prev-${seedBase + i}`;
+    const m = buildMatch(sc, { seed, approach: document.getElementById('ap').value, distance: document.getElementById('di').value, mapDef: def });
+    counts.push(m.rocks.length); placed.push(m.rocks.areas?.length ?? 0);
+    // fight frame (same as spawn.js): u = A->B, v sideways, w up out of the approach plane; the view looks down w
+    const mean = (t) => { const g = m.ships.filter((e) => e.side === t); return S.scl(g.reduce((a, e) => S.add(a, e.pos), [0, 0, 0]), 1 / g.length); };
+    const A = mean('a'), B = mean('b'), M = S.scl(S.add(A, B), 0.5), u = S.norm(S.sub(B, A));
+    const v = S.norm(S.cross(u, Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), w = S.cross(u, v);
+    const cv = cell.querySelector('canvas'), g = cv.getContext('2d'), Z = cv.width / 2, k = Z / (S.SCRAMBLE.BOUNDS_RADIUS + 100);
+    const P2 = (p) => { const d = S.sub(p, M); return [Z + S.dot(d, v) * k, Z - S.dot(d, u) * k]; };
+    g.fillStyle = '#05080e'; g.fillRect(0, 0, cv.width, cv.height);
+    g.strokeStyle = '#0f1d2e'; g.lineWidth = 1;
+    for (let x = -S.SCRAMBLE.BOUNDS_RADIUS; x <= S.SCRAMBLE.BOUNDS_RADIUS; x += 500) {
+      g.beginPath(); g.moveTo(Z + x * k, 0); g.lineTo(Z + x * k, cv.height); g.stroke();
+      g.beginPath(); g.moveTo(0, Z + x * k); g.lineTo(cv.width, Z + x * k); g.stroke();
+    }
+    const o = P2([0, 0, 0]);
+    g.strokeStyle = '#2b4a8e'; g.beginPath(); g.arc(o[0], o[1], S.SCRAMBLE.BOUNDS_RADIUS * k, 0, 7); g.stroke();
+    g.setLineDash([4, 6]); g.strokeStyle = '#1d3050'; g.beginPath(); g.arc(o[0], o[1], 1500 * k, 0, 7); g.stroke(); g.setLineDash([]);
+    const rs = [...m.rocks].sort((a, b) => S.dot(a.pos, w) - S.dot(b.pos, w));
+    for (const rk of rs) {
+      const [x, y] = P2(rk.pos), h = Math.max(-1, Math.min(1, S.dot(S.sub(rk.pos, M), w) / 400));
+      const c = Math.round(110 + h * 60); g.fillStyle = `rgb(${c},${c - 8},${c - 20})`;
+      g.beginPath(); g.arc(x, y, Math.max(1.2, rk.r * k * 1.1), 0, 7); g.fill();
+    }
+    for (const e of m.ships) { const [x, y] = P2(e.pos); g.fillStyle = e.side === 'a' ? '#4da3ff' : '#ff5a5a'; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); }
+    g.strokeStyle = '#ffffff22'; g.beginPath(); g.moveTo(...P2(A)); g.lineTo(...P2(B)); g.stroke();
+    cell.querySelector('span').textContent = `seed ${seed}: ${m.rocks.length} rocks`;
+    if (i === selected) show3d(m, M, seed);
+  });
+  const avg = counts.reduce((a, b) => a + b, 0) / counts.length;
+  document.getElementById('stats').textContent = `Rocks per map: ${Math.min(...counts)}-${Math.max(...counts)} (average ${avg.toFixed(0)}). Areas placed: ${Math.min(...placed)}-${Math.max(...placed)} of ${P.n[0]}-${P.n[1]} asked (an area that doesn't fit inside the arena with the min gap is dropped).`;
+  const round = (x) => (Array.isArray(x) ? x.map(round) : typeof x === 'number' ? +x.toFixed(2) : x);
+  document.getElementById('out').value = JSON.stringify(Object.fromEntries(Object.entries(P).map(([kk, x]) => [kk, round(x)])));
+}
+// ---------------- 3D view of the selected seed ----------------
+const host = document.getElementById('view3d');
+const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(devicePixelRatio); host.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x05080e);
+const camera = new THREE.PerspectiveCamera(60, 1, 1, 60000);
+const sun = new THREE.DirectionalLight(0xfff2e0, 2.6); sun.position.set(500, 700, 300); scene.add(sun);
+scene.add(new THREE.HemisphereLight(0x4060a0, 0x101018, 0.6)); scene.add(new THREE.AmbientLight(0x202838, 0.5));
+{ // stars
+  const n = 1500, pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { const d = new THREE.Vector3().randomDirection().multiplyScalar(30000); pos.set([d.x, d.y, d.z], i * 3); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0x8899aa, size: 2, sizeAttenuation: false })));
+}
+scene.add(new THREE.Mesh(new THREE.SphereGeometry(S.SCRAMBLE.BOUNDS_RADIUS, 32, 16), new THREE.MeshBasicMaterial({ color: 0x3355aa, wireframe: true, transparent: true, opacity: 0.06 })));
+const dyn = new THREE.Group(); scene.add(dyn);
+let shapes = null, lastMatch = null;
+new GLTFLoader().load('../models/asteroids_rocky.glb', (gltf) => {
+  shapes = [];
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const g = o.geometry.clone(); g.computeBoundingSphere();
+    const c = g.boundingSphere.center, r = g.boundingSphere.radius;
+    g.translate(-c.x, -c.y, -c.z); g.scale(1 / r, 1 / r, 1 / r);
+    shapes.push({ geo: g, mat: o.material.clone() });
+  });
+  if (lastMatch) show3d(...lastMatch);
+});
+// orbit camera (small own controls): target point, yaw / pitch / distance
+const orb = { t: new THREE.Vector3(), yaw: 0, pitch: 0.5, dist: 4000, mode: 'overview' };
+let frameInfo = null;
+function setView(mode) {
+  if (!frameInfo) return;
+  orb.mode = mode;
+  const { A, B, M } = frameInfo;
+  if (mode === 'overview') {
+    orb.t.copy(M); orb.dist = S.SCRAMBLE.BOUNDS_RADIUS * 1.7; orb.pitch = 0.55;
+    const d = new THREE.Vector3().subVectors(A, B).normalize(); orb.yaw = Math.atan2(d.x, d.z);
+  } else { // just behind the start, looking at the other side's start
+    const from = mode === 'pilot' ? A : B, to = mode === 'pilot' ? B : A, d = new THREE.Vector3().subVectors(to, from).normalize();
+    orb.t.copy(from).addScaledVector(d, 400); orb.dist = 600; // camera ~200 m behind the formation, looking past it
+    const back = d.clone().negate(); orb.yaw = Math.atan2(back.x, back.z); orb.pitch = Math.asin(Math.max(-1, Math.min(1, back.y))) + 0.06;
+  }
+}
+function placeCamera() {
+  const off = new THREE.Vector3(Math.sin(orb.yaw) * Math.cos(orb.pitch), Math.sin(orb.pitch), Math.cos(orb.yaw) * Math.cos(orb.pitch)).multiplyScalar(orb.dist);
+  camera.position.copy(orb.t).add(off); camera.lookAt(orb.t);
+}
+let drag = null;
+renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+renderer.domElement.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, b: e.button }; renderer.domElement.setPointerCapture(e.pointerId); });
+renderer.domElement.addEventListener('pointerup', () => { drag = null; });
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.b === 2) { // pan in the screen plane
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0), up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
+    const k = Math.max(orb.dist, 200) * 0.0015; orb.t.addScaledVector(right, -dx * k).addScaledVector(up, dy * k);
+  } else { orb.yaw -= dx * 0.005; orb.pitch = Math.max(-1.5, Math.min(1.5, orb.pitch + dy * 0.005)); }
+});
+renderer.domElement.addEventListener('wheel', (e) => { e.preventDefault(); orb.dist = Math.max(20, Math.min(12000, orb.dist * Math.exp(e.deltaY * 0.0012))); }, { passive: false });
+document.getElementById('v3over').onclick = () => setView('overview');
+document.getElementById('v3pilot').onclick = () => setView('pilot');
+document.getElementById('v3enemy').onclick = () => setView('enemy');
+function show3d(m, Mid, seed) {
+  lastMatch = [m, Mid, seed];
+  for (const c of [...dyn.children]) dyn.remove(c);
+  const V = (p) => new THREE.Vector3(p[0], p[1], p[2]);
+  if (shapes) {
+    const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler();
+    shapes.forEach((sh, k) => {
+      const mine = m.rocks.filter((r) => r.shape % shapes.length === k); if (!mine.length) return;
+      const im = new THREE.InstancedMesh(sh.geo, sh.mat, mine.length);
+      mine.forEach((r, i) => { Q.setFromEuler(E.set(...r.rot)); M4.compose(V(r.pos), Q, new THREE.Vector3().setScalar(r.r / 0.9)); im.setMatrixAt(i, M4); });
+      im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); dyn.add(im);
+    });
+  }
+  for (const e of m.ships) {
+    const s = new THREE.Mesh(new THREE.SphereGeometry(/bomber/i.test(e.type) ? 14 : 9, 12, 8), new THREE.MeshBasicMaterial({ color: e.side === 'a' ? 0x4da3ff : 0xff5a5a }));
+    s.position.copy(V(e.pos)); dyn.add(s);
+  }
+  const mean = (t) => { const g = m.ships.filter((e) => e.side === t); return V(S.scl(g.reduce((a, e) => S.add(a, e.pos), [0, 0, 0]), 1 / g.length)); };
+  const A = mean('a'), B = mean('b');
+  dyn.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([A, B]), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 })));
+  const newSeed = !frameInfo || frameInfo.seed !== seed;
+  frameInfo = { A, B, M: V(Mid), seed };
+  if (newSeed) setView(orb.mode);
+  document.getElementById('v3label').textContent = `seed ${seed}: ${m.rocks.length} rocks`;
+}
+function loop() {
+  const w = host.clientWidth, h = host.clientHeight;
+  if (renderer.domElement.width !== Math.floor(w * devicePixelRatio) || renderer.domElement.height !== Math.floor(h * devicePixelRatio)) { renderer.setSize(w, h, false); camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix(); }
+  placeCamera(); renderer.render(scene, camera); requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+document.getElementById('reseed').onclick = () => { seedBase += 6; schedule(); };
+document.getElementById('reset').onclick = () => { P = JSON.parse(JSON.stringify(BASE)); buildSliders(); schedule(); };
+for (const id of ['sc', 'ap', 'di']) document.getElementById(id).onchange = schedule;
+buildSliders(); draw();
+window.__preview = { get P() { return P; }, draw };
+</script>
+</body></html>

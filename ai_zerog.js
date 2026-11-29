@@ -34,6 +34,11 @@ export const ZG = {
   W_FLAK: 0,          // flak awareness: score per check frame inside a bomber's flak reach, scaled by depth (0..1)
   GUARD_GAIN: 0.08,   // close escort: m/s of pull per metre from the station ...
   GUARD_MAX: 50,      // ... capped
+  COAST_LOOK: 2,      // turns: if I coast on from the end of this turn, will I hit a rock within this many turns?
+  W_ROCK_HIT: 3000,   // per hull point a planned rock impact costs (was ai.js rockImpact 400: cheaper than bad aim,
+                      // so on the Big rock map the pilot accepted 1.5-damage bumps; ships have 3 hp) 2026-11-29
+  SKIRT: 20,          // m/s outward drift on the rock-skirting candidates (0 = no skirting candidates)
+  W_COAST: 5,         // ... penalty per m/s of speed toward that rock (2026-11-29, maps: big rocks need braking early)
 };
 const T = S.FRAMES_PER_TURN * S.SCRAMBLE.DT;
 const AIM_SCALES = [0.15, 0.3, 0.5, 0.75, 1];
@@ -120,8 +125,18 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
     ? [0.6, 1, 1.4].map((k) => ({ phase, close: Z.APP_CLOSE * k }))
     : [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2].flatMap((rot) => [0.5, 1, 1.6].map((k) => ({ phase, hold: Z.HOLD, cross: Z.CROSS * k, perpRot: rot })));
   const cands = [];
+  const T1 = S.FRAMES_PER_TURN * S.SCRAMBLE.DT, rocks0 = S.getRocks();
   for (const p of params) {
-    const vW = p.phase === 'guard' ? guardVelocity(me, opts.guard, p.k, Z) : wantedVelocity(me, tEnd, target, p, Z);
+    const vW0 = p.phase === 'guard' ? guardVelocity(me, opts.guard, p.k, Z) : wantedVelocity(me, tEnd, target, p, Z);
+    // skirt rocks: if flying the wanted velocity would hit a rock within (1 + COAST_LOOK) turns, also offer it with the
+    // into-the-rock part removed plus a little outward drift (2026-11-29: every candidate chased the target, so on the
+    // Big rock map the pilot had no plan that went around and kept bumping into it)
+    const vWs = [vW0];
+    if (Z.SKIRT && rocks0.length) {
+      const k = S.segmentRock(me.pos, S.scl(vW0, T1 * (1 + Z.COAST_LOOK)));
+      if (k) { const n = S.norm(S.sub(me.pos, k.pos)), into = S.dot(vW0, n); if (into < 0) vWs.push(S.add(S.sub(vW0, S.scl(n, into)), S.scl(n, Z.SKIRT))); }
+    }
+    for (const vW of vWs)
     for (const dg of dodges) {
       const c0 = thrustFor(me, vW, aimDir);
       if (dg) { c0.strafe = dg[0]; c0.vert = dg[1]; }
@@ -147,10 +162,14 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
   for (const cand of cands) {
     const path = S.predict(me, cand.c);
     let sc = 0;
-    for (let i = 1; i < path.length; i++) if (path[i].rockHit) sc -= W.rockImpact * path[i].rockHit.damage;
+    for (let i = 1; i < path.length; i++) if (path[i].rockHit) sc -= (Z.W_ROCK_HIT ?? W.rockImpact) * path[i].rockHit.damage;
+    if (Z.COAST_LOOK && rocks.length) { // one-turn plans can't see a big rock until it's too late to stop
+      const e = path[S.FRAMES_PER_TURN], k = S.segmentRock(e.pos, S.scl(e.vel, Z.COAST_LOOK * S.FRAMES_PER_TURN * S.SCRAMBLE.DT));
+      if (k) sc -= Z.W_COAST * Math.max(0, S.dot(e.vel, S.norm(S.sub(k.pos, e.pos))));
+    }
     for (const fi of [38, 77, S.FRAMES_PER_TURN]) {
       const e = path[fi], p = tPath[fi], w = fi === S.FRAMES_PER_TURN ? W.endW : 1;
-      for (const k of rocks) { const gap = S.len(S.sub(e.pos, k.pos)) - k.r - W.rockClear; if (gap < 0) sc += gap * W.rockGap; }
+      for (const k of (rocks.length ? S.rocksNear(e.pos, e.pos, W.rockClear) : rocks)) { const gap = S.len(S.sub(e.pos, k.pos)) - k.r - W.rockClear; if (gap < 0) sc += gap * W.rockGap; }
       const L = S.leadPoint(e, p);
       sc -= w * deg(S.fwdOf(e.q), L ? L.dir : S.norm(S.sub(p.pos, e.pos))) * Z.W_AIM;
       for (const h of hostiles) {

@@ -62,7 +62,7 @@ export function searchManeuver(me, hostiles, friends, assumedCmds, opts = {}) {
     let sc = 0;
     // asteroids: the prediction includes collisions, so any planned impact is very expensive; also keep some room
     for (let i = 1; i < path.length; i++) if (path[i].rockHit) sc -= W.rockImpact * path[i].rockHit.damage;
-    for (const fi of [38, 77, S.FRAMES_PER_TURN]) for (const k of rocks) {
+    for (const fi of [38, 77, S.FRAMES_PER_TURN]) for (const k of (rocks.length ? S.rocksNear(path[fi].pos, path[fi].pos, W.rockClear) : rocks)) {
       const gap = S.len(S.sub(path[fi].pos, k.pos)) - k.r - W.rockClear;
       if (gap < 0) sc += gap * W.rockGap;
     }

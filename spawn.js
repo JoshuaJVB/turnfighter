@@ -5,6 +5,7 @@
 // Our 6DoF twist: the whole setup is then turned to a random orientation in 3D, so an approach can come from
 // any direction, and each group gets a random roll. Same seed = same match.
 import * as S from './sim.js';
+import { MAPS, mapOf } from './data/maps.js';
 
 export const APPROACHES = {
   headon: 'Head-on',
@@ -49,7 +50,9 @@ function approachGeometry(type, D, r) {
 //  - an 'escort' group flies 200 m above its side's bombers (Scramble ESCORT_ALTITUDE_ABOVE_BOMBERS)
 //  - bombers get an exit point straight ahead, far enough to cross the arena (BOMBER_RUN m from their start)
 const BOMBER_RUN = 2600;
-export function buildMatch(scenario, { approach = 'random', distance = 'medium', seed = 1, rocks = true } = {}) {
+// mapDef: an unsaved map definition to use instead of MAPS[map] (tools/map_preview.html)
+export function buildMatch(scenario, { approach = 'random', distance = 'medium', seed = 1, rocks = true, map, mapDef } = {}) {
+  map = mapOf({ map, rocks });
   const r = rng(hashStr(String(seed)));
   const types = Object.keys(APPROACHES);
   const ap = approach === 'random' ? types[Math.floor(r() * types.length)] : approach;
@@ -88,8 +91,110 @@ export function buildMatch(scenario, { approach = 'random', distance = 'medium',
       });
     }
   }
-  return { ships, approach: ap, distance, seed, D, rocks: rocks ? placeRocks(ships, rng(hashStr(String(seed) + ':rocks'))) : [] };
+  return { ships, approach: ap, distance, seed, D, map, rocks: placeTerrain(mapDef ?? MAPS[map] ?? MAPS.open, ships, D, String(seed)) };
 }
+
+// ---------- terrain ----------
+// Every feature draws from its own seeded stream, so adding a feature to a map never reshuffles the others,
+// and 'open' (one clusters feature on the old ':rocks' stream) gives exactly the rocks matches had before maps.
+const ARENA = S.SCRAMBLE.BOUNDS_RADIUS - 100; // rocks stay inside this
+const segDist = (p, a, b) => { const ab = S.sub(b, a), t = Math.max(0, Math.min(1, S.dot(S.sub(p, a), ab) / S.dot(ab, ab))); return S.len(S.sub(p, S.add(a, S.scl(ab, t)))); };
+// a rock may go here: clear of every ship's start (and the first 300 m ahead of it), the bombers' runs, other rocks
+const clearOf = (ships, rocks) => (pos, rad) => S.len(pos) + rad <= ARENA + 40
+  && ships.every((e) => S.len(S.sub(pos, e.pos)) > rad + 160 && segDist(pos, e.pos, S.add(e.pos, S.scl(e.fwd, 300))) > rad + 60
+    && (!e.exit || segDist(pos, e.pos, e.exit) > rad + 90))
+  && rocks.every((k) => S.len(S.sub(pos, k.pos)) > rad + k.r + 6);
+function fightFrame(ships) {
+  const mean = (side) => S.scl(ships.filter((e) => e.side === side).reduce((acc, e) => S.add(acc, e.pos), [0, 0, 0]), 1 / Math.max(1, ships.filter((e) => e.side === side).length));
+  const A = mean('a'), B = mean('b'), M = S.scl(S.add(A, B), 0.5), u = S.norm(S.sub(B, A));
+  const v = S.norm(S.cross(u, Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), w = S.cross(u, v);
+  return { M, u, v, w };
+}
+function placeTerrain(map, ships, D, seed) {
+  const rocks = [], F = fightFrame(ships);
+  map.features.forEach((f, i) => {
+    const r = rng(hashStr(seed + (f.kind === 'clusters' ? ':rocks' : `:map${i}:${f.kind}`)));
+    const gen = FEATURES[f.kind]; if (!gen) throw new Error(`unknown map feature ${f.kind}`);
+    gen(f, { r, rocks, ships, F, D, clear: clearOf(ships, rocks) });
+  });
+  return rocks;
+}
+const rot = (r) => [r() * 6.283, r() * 6.283, r() * 6.283];
+const FEATURES = {
+  clusters: (f, { r, rocks, ships }) => { rocks.push(...placeRocks(ships, r)); },
+  areas: (f, { r, rocks, F, clear }) => {
+    // several large, sprawling rock areas with open space between them (2026-11-29, user: "several large sprawling
+    // areas with gaps between"; compact blobs read as "pickets"). Each area is a chain of knots laid by a wandering
+    // walk along the area's long axis, so it sprawls and is uneven inside: dense knots, thin stretches, lanes between
+    // knots, plus a light scatter over the whole area. The first area sits on the direct path between the starts.
+    // Fully 3D (user: "all of these appear to be in one flat plane"): area centres spread up/down by `vertical`
+    // (0 = flat in the approach plane, 1 = evenly in all directions), long axes tilt out of the plane by `tilt`,
+    // knots wander in both cross directions; `depth` = area depth / width. Tuned with tools/map_preview.html.
+    const rr = ([lo, hi]) => lo + r() * (hi - lo);
+    const unit = () => { for (;;) { const p = [r() * 2 - 1, r() * 2 - 1, r() * 2 - 1], n = S.len(p); if (n > 0.1 && n <= 1) return S.scl(p, 1 / n); } };
+    // a random direction in the fight frame whose out-of-plane (w) part is scaled by k (0 = flat, 1 = any direction)
+    const dirIn = (k) => { const d = unit(); return S.norm(S.add(S.add(S.scl(F.u, d[0]), S.scl(F.v, d[1])), S.scl(F.w, d[2] * Math.max(k, 1e-3)))); };
+    const n = Math.round(rr(f.n)), areas = [];
+    // `spread` is where areas start; when an area doesn't fit (big areas, many areas), the reach grows toward the
+    // arena edge with every failed try instead of dropping the area (2026-11-29, user: 2500 m areas gave maps "1 field")
+    for (let t = 0; areas.length < n && t < 600; t++) {
+      const L = rr(f.size), Wd = L * rr(f.aspect), Dp = Wd * f.depth;
+      const reach = f.spread + Math.max(0, ARENA - f.spread) * Math.min(1, t / 300);
+      const ctr = !areas.length
+        ? S.add(F.M, S.add(S.scl(F.v, (r() - 0.5) * 400), S.scl(F.w, (r() - 0.5) * 400 * f.vertical)))
+        : S.add(F.M, S.scl(dirIn(f.vertical), reach * (0.35 + 0.65 * Math.cbrt(r()))));
+      if (S.len(ctr) > ARENA - L * 0.3) continue;
+      const R = L / 2;
+      if (areas.some((o) => S.len(S.sub(o.ctr, ctr)) < o.R + R + f.gap)) continue;
+      const ax = dirIn(f.tilt), ay = S.norm(S.cross(ax, Math.abs(S.dot(ax, F.w)) < 0.9 ? F.w : F.u)), az = S.cross(ax, ay);
+      areas.push({ ctr, L, Wd, Dp, R, ax, ay, az });
+    }
+    Object.defineProperty(rocks, 'areas', { value: areas, configurable: true }); // for tools/checks only (not enumerable, not saved)
+    const g = () => (r() + r() + r()) / 1.5 - 1; // -1..1, bunched toward 0
+    const put = (pos, rad) => { if (clear(pos, rad)) { rocks.push({ pos, r: rad, shape: Math.floor(r() * ROCK_SHAPES), rot: rot(r) }); return true; } return false; };
+    const size = () => f.rMin + Math.pow(r(), 2.2) * (f.rMax - f.rMin);
+    const at = (A, x, y, z) => S.add(A.ctr, S.add(S.add(S.scl(A.ax, x), S.scl(A.ay, y)), S.scl(A.az, z)));
+    for (const A of areas) {
+      // the walk: knots from one end of the long axis to the other, wandering in both cross directions
+      const k = Math.round(rr(f.knots)), step = A.L / Math.max(1, k - 1);
+      let y = (r() - 0.5) * A.Wd * 0.4, z = (r() - 0.5) * A.Dp * 0.4;
+      for (let i = 0; i < k; i++) {
+        y = Math.max(-A.Wd / 2, Math.min(A.Wd / 2, y + (r() - 0.5) * A.Wd * f.wander));
+        z = Math.max(-A.Dp / 2, Math.min(A.Dp / 2, z + (r() - 0.5) * A.Dp * f.wander));
+        const c = at(A, -A.L / 2 + i * step + (r() - 0.5) * step * 0.5, y, z);
+        const kr = rr(f.knotR), dens = rr(f.density), cnt = Math.round(f.perKm2 * dens * Math.PI * kr * kr / 1e6);
+        if (r() < f.anchorChance) for (let t = 0; t < 10 && !put(S.add(c, S.scl([g(), g(), g()], kr * 0.4)), rr(f.anchorR)); t++);
+        for (let j = 0; j < cnt; j++) for (let t = 0; t < 8; t++) {
+          if (put(S.add(c, S.add(S.add(S.scl(A.ax, g() * kr), S.scl(A.ay, g() * kr)), S.scl(A.az, g() * kr * f.flat))), size())) break;
+        }
+      }
+      // light scatter through the whole area, so knots are joined by thin debris rather than empty space
+      const sc = Math.round(f.scatter * (A.L * A.Wd) / 1e6);
+      for (let j = 0; j < sc; j++) for (let t = 0; t < 8; t++) {
+        if (put(at(A, (r() - 0.5) * A.L, (r() - 0.5) * A.Wd, (r() - 0.5) * A.Dp), f.rMin + Math.pow(r(), 3) * (f.rMax - f.rMin) * 0.6)) break;
+      }
+    }
+  },
+  body: (f, { r, rocks, F, D, clear }) => {
+    // near the middle of the fight; if it would sit on a start or a bomber run, slide it sideways, then shrink it
+    let R = f.scale * D;
+    for (let k = 0; k < 60; k++) {
+      if (k && k % 20 === 0) R *= 0.8;
+      const a = r() * 6.283, off = ((k % 20) / 20) * (R + 300);
+      const pos = S.add(F.M, S.add(S.scl(F.v, Math.cos(a) * off), S.scl(F.w, Math.sin(a) * off)));
+      if (clear(pos, R)) { rocks.push({ pos, r: R, shape: Math.floor(r() * ROCK_SHAPES), rot: rot(r), body: true }); return; }
+    }
+  },
+  skirt: (f, { r, rocks, clear }) => {
+    const body = rocks.find((k) => k.body); if (!body) return;
+    for (let n = 0, tries = 0; n < f.count && tries < f.count * 30; tries++) {
+      const dir = S.norm([r() * 2 - 1, r() * 2 - 1, r() * 2 - 1]), rad = f.rMin + Math.pow(r(), 2) * (f.rMax - f.rMin);
+      const pos = S.add(body.pos, S.scl(dir, body.r + rad + 15 + Math.pow(r(), 1.5) * f.depth));
+      if (!clear(pos, rad)) continue;
+      rocks.push({ pos, r: rad, shape: Math.floor(r() * ROCK_SHAPES), rot: rot(r) }); n++;
+    }
+  },
+};
 
 // Asteroid clusters: 4-6 clusters of 4-9 rocks inside the arena (1.3 km of the centre). Rocks keep clear of every
 // ship's start (and the first 300 m ahead of it) and of the bombers' straight runs to their exits.

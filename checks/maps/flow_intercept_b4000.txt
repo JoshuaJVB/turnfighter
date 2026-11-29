@@ -1,0 +1,32 @@
+
+== AI vs AI, intercept, map empty, 30 matches (medium/far alternating)
+fighters, distance from the start midpoint M (m) by turn: turn: median / p90  [mean along A->B, mean |out of plane|]
+  t1: 790 / 1022  [u -158, |w| 51] (750)
+  t2: 746 / 1023  [u -145, |w| 87] (750)
+  t3: 670 / 1077  [u -132, |w| 148] (745)
+  t5: 706 / 1218  [u -86, |w| 251] (737)
+  t8: 917 / 1592  [u 53, |w| 367] (673)
+  t12: 1056 / 2552  [u 202, |w| 385] (436)
+  t16: 1225 / 3578  [u 406, |w| 550] (160)
+  t20: 1742 / 3279  [u -1373, |w| 944] (100)
+close fighting (opposing fighters within 800 m; 3259 samples), where the pair's midpoint is:
+  distance from M: p25 541, median 824, p75 1212, p90 1953
+  along A->B (0 = M, + = toward B start): p10 -971, median -140, p90 1673; start distance 1664
+  off the A-B line (sideways+up, m): median 470, p90 893;  |out of plane| median 277
+  first close contact: turn median 4 (p10 3, p90 6)
+gun hits (1139): distance from M median 666, p90 1787; along A->B median 69
+  close fighting by distance from M: 0-500: 20%, 500-1000: 44%, 1000-1500: 19%, 1500-2000: 7%, 2000-2500: 4%, 2500-3000: 2%, 3000-3500: 2%, 3500-: 2%
+
+== your exports (intercept), 1 matches, turn starts only
+fighters, distance from the start midpoint M (m) by turn: turn: median / p90  [mean along A->B, mean |out of plane|]
+  t1: 793 / 799  [u -167, |w| 43] (5)
+  t2: 667 / 669  [u -103, |w| 75] (5)
+  t3: 413 / 588  [u 64, |w| 125] (5)
+  t5: 484 / 698  [u 557, |w| 71] (4)
+close fighting (opposing fighters within 800 m; 10 samples), where the pair's midpoint is:
+  distance from M: p25 386, median 568, p75 771, p90 1304
+  along A->B (0 = M, + = toward B start): p10 246, median 556, p90 1296; start distance 1579
+  off the A-B line (sideways+up, m): median 139, p90 237;  |out of plane| median 77
+  first close contact: turn median 4 (p10 4, p90 4)
+gun hits (0): distance from M median -, p90 -; along A->B median -
+  close fighting by distance from M: 0-500: 40%, 500-1000: 30%, 1000-1500: 20%, 1500-2000: 0%, 2000-2500: 0%, 2500-3000: 10%, 3000-3500: 0%, 3500-: 0%

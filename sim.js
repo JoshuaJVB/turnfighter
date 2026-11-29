@@ -6,7 +6,7 @@
 export const SCRAMBLE = {
   TURN_SIM_TIME: 2.3,      // MatchRules.TurnSimTime (ScrambleEngineManager _defaultMatchRules)
   DT: 0.02,                // FlightModel.PhysicsTimestep
-  BOUNDS_RADIUS: 1500,     // MatchRules.BoundsRadius
+  BOUNDS_RADIUS: 4000,     // was 1500 (Scramble MatchRules.BoundsRadius), 2500; 2026-11-29 user: "we can make the arena bigger, most matches already go out of bounds" (exports reach 3.2 km); 4000 fits 8-9 field areas
   TC_ROT: 0.5,             // stick / pedal lag. Scramble's Spitfire is 1.0 (ControlInputTimeConstants); halved 2026-11-28 by the user
   TC_THR: 0.2,             // SpitfireAerodynamics.ControlInputTimeConstants Throttle
   ROLL_RATE_DEG: 89.7,     // SpitfireAerodynamics.MaxRollRateVsSpeed peak key
@@ -88,12 +88,37 @@ export const rightOf = (q) => qrot(q, [1, 0, 0]);
 // ---------- asteroids (static spheres) ----------
 // Set once per match by the game: [{ pos: [x,y,z], r }]. Part of the physics, so the ghost predicts collisions exactly.
 let ROCKS = [];
-export function setRocks(list) { ROCKS = (list ?? []).map((k) => ({ pos: [...k.pos], r: k.r })); }
+// Broad phase (2026-11-29, multi-band belt maps have ~900 rocks): a uniform grid; each rock is listed in every cell
+// its sphere's box touches. Queries return candidate rocks in their ORIGINAL list order, so every result (which rock
+// is hit first, collision order) is identical to checking the whole list: replays and old matches are unchanged.
+const CELL = 150, GRID = new Map();
+const ckey = (ix, iy, iz) => ((ix + 1024) * 2048 + (iy + 1024)) * 2048 + (iz + 1024);
+export function setRocks(list) {
+  ROCKS = (list ?? []).map((k, i) => ({ pos: [...k.pos], r: k.r, i }));
+  GRID.clear();
+  for (const k of ROCKS) forCells(k.pos, k.pos, k.r, (key) => { let c = GRID.get(key); if (!c) GRID.set(key, (c = [])); c.push(k); });
+}
+function forCells(a, b, pad, fn) { // every cell touching the box around points a and b, grown by pad
+  const lo = [0, 1, 2].map((j) => Math.floor((Math.min(a[j], b[j]) - pad) / CELL)), hi = [0, 1, 2].map((j) => Math.floor((Math.max(a[j], b[j]) + pad) / CELL));
+  const n = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1);
+  if (n > 400) return false; // a huge box: cheaper to scan the list
+  for (let x = lo[0]; x <= hi[0]; x++) for (let y = lo[1]; y <= hi[1]; y++) for (let z = lo[2]; z <= hi[2]; z++) fn(ckey(x, y, z));
+  return true;
+}
+// rocks that may come within `reach` of the box spanned by points a and b (a superset), in list order
+export const BROAD = { on: true }; // checks/broadphase_check.mjs turns it off to prove results are identical
+export function rocksNear(a, b = a, reach = 0) {
+  if (!BROAD.on || ROCKS.length < 24) return ROCKS;
+  const seen = new Set();
+  if (!forCells(a, b, reach, (key) => { const c = GRID.get(key); if (c) for (const k of c) seen.add(k); })) return ROCKS;
+  return seen.size ? [...seen].sort((x, y) => x.i - y.i) : [];
+}
 export const getRocks = () => ROCKS;
 export const ROCK = { RESTITUTION: 0.3, DMG_BASE: 1, DMG_PER_MS: 1 / 30 }; // heavy damage: 1 + impact speed / 30
 // Does the segment p -> p + d*t (t in 0..1) pass inside any rock? Returns the first rock or null.
 export function segmentRock(p, d) {
-  for (const k of ROCKS) {
+  if (!ROCKS.length) return null;
+  for (const k of rocksNear(p, add(p, d))) {
     const rp = sub(p, k.pos), dd = dot(d, d);
     let u = dd > 0 ? -dot(rp, d) / dd : 0; u = Math.max(0, Math.min(1, u));
     if (len(add(rp, scl(d, u))) <= k.r) return k;
@@ -187,7 +212,7 @@ export function step(s, cmd, dt = SCRAMBLE.DT) {
   if (wl > 1e-9) q = qnorm(qmul(s.q, qFromAxisAngle(scl(w, 1 / wl), wl * dt)));
   // asteroids: bounce off (keep 30% of the approach speed) and take heavy damage: 1 + impact speed / 30
   let p2 = pos, v2 = vel, hp = s.hp, rockHit = null;
-  for (const k of ROCKS) {
+  for (const k of ROCKS.length ? rocksNear(pos, pos, D.radius + 25) : ROCKS) { // +25: room for the push-out of an earlier rock
     const d = sub(p2, k.pos), dist = len(d), minD = k.r + D.radius;
     if (dist >= minD) continue;
     const n = dist > 1e-6 ? scl(d, 1 / dist) : [0, 1, 0];
