@@ -9,7 +9,9 @@ Ideas agreed as worth doing, parked until asked for. Newest at the bottom.
   the re-run can drift; option: keep old game versions on the Pages site so old replays still play).
 - **Bug-report logging.** The same export plus the browser console and the turn the player was on, so a bug can be
   replayed exactly. Bigger task.
-- **Cross-browser determinism check.** Node and Chrome give identical AI and physics (checked 2026-11-28). Firefox and
+- **Cross-browser determinism check.** Node and Chrome agreed digit for digit on 2026-11-28, but on 2026-11-29 one AI
+  value differed in the 18th decimal (b2 yaw, intercept seed det-b) - engine maths, not game code. Replays are safe
+  (they replay recorded orders); only re-planning the AI across engines can drift. Firefox and
   Safari are unchecked; `Math.sin/cos` may differ slightly between engines. Replays from those browsers would show it
   as a start-of-turn mismatch (`node checks/replay_check.mjs file.json`).
 - **Trigger option: fire only when aligned.** One toggle (player and AI alike): during the turn the gun fires only

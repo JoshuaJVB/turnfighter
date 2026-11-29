@@ -57,3 +57,18 @@ and a short in-game check. The user playtests after steps 2 and 4.
   (`ZG.FLAK_DODGE`, on).
 - **Scenario balance flag**: with preset-2026-11-29b, AI attackers win intercept ~97% and escort ~90% (one dead bomber
   of two is enough). Flak kills ~1 per match as asked; objective balance is a separate design question.
+
+## Redo: teamwork drill (2026-11-29, `ai_pair.js`, `checks/drill_2v1.mjs`)
+
+Pair vs a lone v2 pilot, 100 seeded geometries, 25-turn limit:
+
+| Pair | Wins | Unresolved | Turns to kill | Pair lost / drill | Damage taken | Bracket angle (median) |
+|---|---|---|---|---|---|---|
+| Plain (two v2s) | 93 | 3 | 12 | 0.24 | 1.46 | 54 deg |
+| Planned in sequence | 93 | 2 | 12 | 0.27 | 1.51 | 54 deg |
+| Sequence + bracket (350 m, 90 deg) | 76 | 23 | 14 | 0.16 | 1.14 | 96 deg |
+
+3v3 squads with sequence + bracket vs v2: 53% +-10, draws 9%, matches 30 turns (v2 ~20).
+Reading: sequential planning changes nothing measurable. The bracket forms (96 deg) and makes the pair harder to hit,
+but costs kills; with 2.3 s turns and 90 deg/s rotation the target swings its nose 200 deg per turn, so a 90-120 deg
+bracket buys it little. Not adopted; the game keeps plain v2.

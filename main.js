@@ -371,7 +371,8 @@ function newGame() {
   matchInfo = buildMatch(SCENARIOS[scenarioKey], { approach: match.approach, distance: match.distance, seed, rocks: match.rocks });
   S.setRocks(matchInfo.rocks); drawRocks(matchInfo.rocks);
   // approach is stored as the SETTING (e.g. 'random'), not the resolved type: buildMatch draws from the seed to resolve it
-  recorder = createRecorder({ game: CODE, bombers: BOMBER_PRESET ? BOMBER_CURRENT : 'old', scenario: scenarioKey, seed, approach: match.approach, approachResolved: matchInfo.approach, distance: match.distance, rocks: match.rocks,
+  recorder = createRecorder({ game: CODE, bombers: BOMBER_PRESET ? BOMBER_CURRENT : 'old', enemyGhosts: 'truth', // AI plans first; red ghosts = its real orders (2026-11-29)
+    scenario: scenarioKey, seed, approach: match.approach, approachResolved: matchInfo.approach, distance: match.distance, rocks: match.rocks,
     ships: matchInfo.ships.map((e) => ({ id: e.id, team: e.side, type: e.type })) });
   planStart = performance.now();
   world = buildWorld(matchInfo.ships);
@@ -380,7 +381,8 @@ function newGame() {
   world.ships.forEach(makeView);
   cmds = {}; lastCmds = {}; targets = {}; aiTargets = {}; aiMem = {};
   for (const s of world.ships) { lastCmds[s.id] = { ...S.neutralControls(), main: 0.3 }; if (commandable(s)) cmds[s.id] = { ...lastCmds[s.id] }; }
-  turn = 1; phase = 'planning'; lastResult = null; replay = null; gameOver = null; plan = null; matchLog = []; mr = null;
+  turn = 1; phase = 'planning'; lastResult = null; replay = null; gameOver = null; plan = null; matchLog = []; mr = null; aiPlan = null;
+  planAI();
   document.getElementById('mrbar').style.display = 'none';
   document.getElementById('banner').style.display = 'none';
   select(mine()[0]?.id, true);
@@ -398,13 +400,13 @@ function cycleSelection(dir = 1) {
   select(m[(i + dir + m.length) % m.length].id);
 }
 
-// recompute ghosts: the SAME sim the turn will run. Every one of your ships, plus every enemy "if it holds course".
+// recompute ghosts: the SAME sim the turn will run. Every one of your ships, plus every enemy flying its committed orders.
 function recomputePlan() {
   plans = {}; projs = {};
   for (const s of world.ships) {
     if (s.hp <= 0) continue;
     if (commandable(s)) plans[s.id] = S.predict(s, cmds[s.id]);
-    else projs[s.id] = S.predict(s, lastCmds[s.id]);
+    else projs[s.id] = S.predict(s, (aiPlan?.turn === turn && aiPlan.cmds[s.id]) || lastCmds[s.id]);
   }
   const ghost = plans[sel];
   if (!ghost) { plan = null; drawPlans(); return; }
@@ -466,25 +468,41 @@ function placeShips(ships) {
 const ORDER_KEYS = ['pitch', 'roll', 'yaw', 'main', 'retro', 'strafe', 'vert'];
 const noNewOrders = (id) => { const c = cmds[id], l = lastCmds[id]; return ORDER_KEYS.every((k) => c[k] === l[k]) && !c.fire && !c.brake; };
 
-function commitTurn() {
-  if (phase !== 'planning' || gameOver) return;
-  const turnCmds = {};
-  for (const s of mine()) turnCmds[s.id] = { ...cmds[s.id] };
-  const t0 = performance.now();
+// The AI commits FIRST, at the start of each planning phase (Scramble's AIShowTruth order). It only ever sees last
+// turn's orders (lastCmds), never yours, so this gives the same orders as planning at Commit did. Its real orders
+// then drive the enemy ghosts, so what you see is where they will actually go.
+let aiPlan = null, lastFoeGap = null; // { turn, cmds, ms }
+function planAI() {
+  if (gameOver || !world || aiPlan?.turn === turn) return;
+  const t0 = performance.now(), aiCmds = {};
   const aiShips = alive('b').concat(alive('a').filter((x) => !commandable(x)));
   for (const me of aiShips) {
     const foe = me.team === 'a' ? 'b' : 'a';
     const r = planShip(me, alive(foe), alive(me.team).filter((f) => f.id !== me.id), lastCmds, { targetId: aiTargets[me.id], exit: exits[me.id], rngKey: `${matchInfo.seed}:${turn}:${me.id}`, mem: (aiMem[me.id] ??= {}) });
-    turnCmds[me.id] = r.cmd; aiTargets[me.id] = r.targetId;
+    aiCmds[me.id] = r.cmd; aiTargets[me.id] = r.targetId;
   }
-  const aiMs = performance.now() - t0;
+  aiPlan = { turn, cmds: aiCmds, ms: performance.now() - t0, n: aiShips.length };
+}
+
+function commitTurn() {
+  if (phase !== 'planning' || gameOver) return;
+  const turnCmds = {};
+  for (const s of mine()) turnCmds[s.id] = { ...cmds[s.id] };
+  planAI();
+  const t0 = performance.now();
+  for (const [id, c] of Object.entries(aiPlan.cmds)) turnCmds[id] = { ...c };
+  const aiShips = Object.keys(aiPlan.cmds), aiMs = aiPlan.ms;
   const res = S.resolveTurn(world, turnCmds);
   recorder?.turn(turn, (t0 - planStart) / 1000, world.ships, turnCmds, { ...aiTargets, ...targets }, res.events);
   // check: every one of your ships must end exactly where its ghost said
   let gap = 0;
   // (ships killed mid-turn stop flying their orders, so only survivors are checked)
   for (const s of res.world.ships) if (plans[s.id] && s.hp > 0) gap = Math.max(gap, S.len(S.sub(s.pos, plans[s.id][plans[s.id].length - 1].pos)));
-  console.log(`[turn ${turn}] max ghost-vs-real gap ${gap.toFixed(6)} m, AI planned ${aiShips.length} ships in ${aiMs.toFixed(0)} ms, hits`, res.events.map((e) => `${e.by}>${e.on}`).join(',') || '-');
+  // and every enemy must end where ITS ghost said (the ghost is drawn from the AI's committed orders)
+  let foeGap = 0;
+  for (const s of res.world.ships) if (projs[s.id] && s.hp > 0) foeGap = Math.max(foeGap, S.len(S.sub(s.pos, projs[s.id][projs[s.id].length - 1].pos)));
+  lastFoeGap = foeGap;
+  console.log(`[turn ${turn}] max ghost-vs-real gap ${gap.toFixed(6)} m, enemy ghost gap ${foeGap.toFixed(6)} m, AI planned ${aiShips.length} ships in ${aiMs.toFixed(0)} ms, hits`, res.events.map((e) => `${e.by}>${e.on}`).join(',') || '-');
   lastResult = { ...res, cmds: turnCmds, startWorld: world, gap };
   world = res.world;
   for (const [id, c] of Object.entries(turnCmds)) lastCmds[id] = { ...c };
@@ -525,6 +543,7 @@ function endReplay() {
   }
   turn += replayingOld ? 0 : 1; replayingOld = false;
   phase = 'planning'; planStart = performance.now();
+  planAI();
   document.getElementById('cockpit').classList.remove('locked');
   placeShips(world.ships);
   if (!selShip() || selShip().hp <= 0) { const m = mine()[0]; if (m) sel = m.id; }
@@ -968,7 +987,7 @@ function drawInfo(a, b) {
   h += row('Aim error now', aimNow === null ? 'out of gun range' : `${aimNow.toFixed(1)}°`, aimNow !== null && aimNow < 2.5 ? 'good' : '');
   if (phase === 'planning' && plan) {
     const w = plan.winStart !== null ? `${(plan.winStart * S.SCRAMBLE.DT).toFixed(1)}–${(plan.winEnd * S.SCRAMBLE.DT).toFixed(1)} s` : 'none';
-    h += `<div style="margin-top:6px;color:#8fb3e6">This plan (vs ${b.name} holding course)</div>`;
+    h += `<div style="margin-top:6px;color:#8fb3e6">This plan (vs ${b.name} as it will fly)</div>`;
     h += row('Guns window', w, plan.winStart !== null ? 'good' : '');
     h += row('Best aim error', plan.minErr >= 180 ? 'out of range all turn' : `${plan.minErr.toFixed(1)}°`, plan.minErr < 2.5 ? 'good' : '');
     h += row('End range', `${S.len(S.sub(plan.fg.pos, plan.g.pos)).toFixed(0)} m`);
@@ -1120,4 +1139,4 @@ if (!URLP.get('scenario')) showMenu(); // straight into a match only from a deep
 cam.snapQ = true;
 requestAnimationFrame(frame);
 // debug handle for automated checks
-window.__tf = { exportMatch, get recorder() { return recorder; }, get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };
+window.__tf = { get aiPlan() { return aiPlan; }, get lastFoeGap() { return lastFoeGap; }, get projs() { return projs; }, exportMatch, get recorder() { return recorder; }, get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };

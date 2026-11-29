@@ -21,12 +21,25 @@ export const PRESETS = {
 };
 export const CURRENT = 'preset-2026-11-29b';
 
-let applied = null;
+// The game's own values before any preset, captured on first use, so presets can be switched (replays of matches
+// played on different presets in one run) and reset ('old' bombers).
+let applied = null, base = null;
+function capture() {
+  if (base) return;
+  base = { life: WEAPONS.flak.life, rate: WEAPONS.flak.rate, lead: S.TUNE.turretLead, jink: BOMBER.jink,
+    mounts: S.defOf({ type: 'bomber' }).mounts.map((m) => ({ azRate: m.azRate, elRate: m.elRate, azRateFiring: m.azRateFiring, elRateFiring: m.elRateFiring })) };
+}
+export function resetBomberPreset() {
+  capture();
+  WEAPONS.flak.life = base.life; WEAPONS.flak.rate = base.rate; S.TUNE.turretLead = base.lead; BOMBER.jink = base.jink;
+  S.defOf({ type: 'bomber' }).mounts.forEach((m, i) => Object.assign(m, base.mounts[i]));
+  applied = null;
+}
 export function applyBomberPreset(name = CURRENT) {
   if (applied === name) return;
-  if (applied) throw new Error(`bomber preset ${applied} already applied; reload to use ${name}`); // it scales turret rates
   const p = PRESETS[name];
   if (!p) throw new Error(`unknown bomber preset ${name}`);
+  resetBomberPreset();
   applied = name;
   S.TUNE.turretLead = true;
   WEAPONS.flak.life = p.life;

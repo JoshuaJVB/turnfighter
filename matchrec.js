@@ -2,7 +2,9 @@
 // sim changes later. Kept small enough to share on Discord without Nitro (a 45-turn 3v3 is well under 100 KB).
 //
 // Format 'turnfighter-match' v1:
-//   meta:   game code hash, date, scenario, seed, approach, distance, rocks, ships [{id, team, type}]
+//   meta:   game code hash, date, scenario, seed, approach, distance, rocks, ships [{id, team, type}],
+//           bombers (preset name), enemyGhosts ('truth' = enemy ghosts drawn from the AI's real orders; absent = the
+//           older 'repeats last turn' guess)
 //   turns:  one entry per resolved turn:
 //     n       turn number
 //     planS   seconds the player spent planning this turn
