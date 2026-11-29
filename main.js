@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import * as S from './sim.js';
-import { planShip } from './ai.js';
+import { planShip } from './ai_zerog.js'; // zero-g pilot draft v2 (beat v1 on held-out seeds: checks/harness/judge_v2_vs_v1.txt)
 import { SCENARIOS } from './data/scenarios.js';
 import { buildMatch, APPROACHES, DISTANCES } from './spawn.js';
 import { evaluate } from './objectives.js';
 import { createFx } from './fx.js';
+import { createRecorder, download as downloadMatch, codeHash } from './matchrec.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // ---------------- palette (Scramble StreamingAssets/Config/Palette*.txt) ----------------
@@ -340,7 +341,10 @@ function buildWorld(entries) {
 // Ships you command: your side's fighters. Your bombers fly themselves (AI) toward their exit.
 const commandable = (sh) => sh.team === 'a' && S.defOf(sh).role !== 'bomber';
 // world.ships: team 'a' = yours, team 'b' = enemy. cmds: your orders per ship. sel: selected ship id.
+let recorder = null, planStart = 0, CODE = '?'; // match recorder (Export match), when this turn's planning began, game code hash
+codeHash().then((h) => { CODE = h; }).catch(() => {});
 let matchLog = [], mr = null; // every resolved turn of this match; mr = full-match replay state
+let aiMem = {}; // per-ship AI pilot memory (dodge pairs)
 let world, cmds, cmd, lastCmds, targets, aiTargets, sel, turn, phase, lastResult, replay, plan, plans, projs, gameOver;
 const shipById = (id) => world.ships.find((s) => s.id === id);
 const alive = (team) => world.ships.filter((s) => s.team === team && s.hp > 0);
@@ -361,11 +365,15 @@ function newGame() {
   const seed = match.seed ?? String(Math.floor(Math.random() * 1e9));
   matchInfo = buildMatch(SCENARIOS[scenarioKey], { approach: match.approach, distance: match.distance, seed, rocks: match.rocks });
   S.setRocks(matchInfo.rocks); drawRocks(matchInfo.rocks);
+  // approach is stored as the SETTING (e.g. 'random'), not the resolved type: buildMatch draws from the seed to resolve it
+  recorder = createRecorder({ game: CODE, scenario: scenarioKey, seed, approach: match.approach, approachResolved: matchInfo.approach, distance: match.distance, rocks: match.rocks,
+    ships: matchInfo.ships.map((e) => ({ id: e.id, team: e.side, type: e.type })) });
+  planStart = performance.now();
   world = buildWorld(matchInfo.ships);
   exits = Object.fromEntries(matchInfo.ships.filter((e) => e.exit).map((e) => [e.id, e.exit])); escaped = [];
   console.log(`[match] ${scenarioKey}, approach ${matchInfo.approach}, distance ${match.distance}, seed ${seed}, rocks ${matchInfo.rocks.length}`);
   world.ships.forEach(makeView);
-  cmds = {}; lastCmds = {}; targets = {}; aiTargets = {};
+  cmds = {}; lastCmds = {}; targets = {}; aiTargets = {}; aiMem = {};
   for (const s of world.ships) { lastCmds[s.id] = { ...S.neutralControls(), main: 0.3 }; if (commandable(s)) cmds[s.id] = { ...lastCmds[s.id] }; }
   turn = 1; phase = 'planning'; lastResult = null; replay = null; gameOver = null; plan = null; matchLog = []; mr = null;
   document.getElementById('mrbar').style.display = 'none';
@@ -461,11 +469,12 @@ function commitTurn() {
   const aiShips = alive('b').concat(alive('a').filter((x) => !commandable(x)));
   for (const me of aiShips) {
     const foe = me.team === 'a' ? 'b' : 'a';
-    const r = planShip(me, alive(foe), alive(me.team).filter((f) => f.id !== me.id), lastCmds, { targetId: aiTargets[me.id], exit: exits[me.id] });
+    const r = planShip(me, alive(foe), alive(me.team).filter((f) => f.id !== me.id), lastCmds, { targetId: aiTargets[me.id], exit: exits[me.id], rngKey: `${matchInfo.seed}:${turn}:${me.id}`, mem: (aiMem[me.id] ??= {}) });
     turnCmds[me.id] = r.cmd; aiTargets[me.id] = r.targetId;
   }
   const aiMs = performance.now() - t0;
   const res = S.resolveTurn(world, turnCmds);
+  recorder?.turn(turn, (t0 - planStart) / 1000, world.ships, turnCmds, { ...aiTargets, ...targets }, res.events);
   // check: every one of your ships must end exactly where its ghost said
   let gap = 0;
   // (ships killed mid-turn stop flying their orders, so only survivors are checked)
@@ -498,17 +507,19 @@ function endReplay() {
   const res = evaluate(SCENARIOS[scenarioKey].objective, world.ships, escaped, matchInfo.ships);
   if (!gameOver && res.done) {
     gameOver = res.title;
+    recorder?.finish(res, turn);
     const bn = document.getElementById('banner');
     bn.innerHTML = `<span style="color:${res.win ? '#9fe39f' : '#ff8b8b'}">${res.title}</span>` +
       `<div class="bnsub">${res.status} · turn ${turn}</div>` +
-      `<button id="btnWatch">Watch replay</button> <button id="btnRestart">Play again</button> <button id="btnMenu2">Menu</button>`;
+      `<button id="btnWatch">Watch replay</button> <button id="btnRestart">Play again</button> <button id="btnMenu2">Menu</button> <button id="btnExport" title="Save this match as a small file you can share (for AI tuning)">Export match</button>`;
     bn.style.display = 'block';
     document.getElementById('btnRestart').onclick = newGame;
     document.getElementById('btnMenu2').onclick = showMenu;
     document.getElementById('btnWatch').onclick = startMatchReplay;
+    document.getElementById('btnExport').onclick = exportMatch;
   }
   turn += replayingOld ? 0 : 1; replayingOld = false;
-  phase = 'planning';
+  phase = 'planning'; planStart = performance.now();
   document.getElementById('cockpit').classList.remove('locked');
   placeShips(world.ships);
   if (!selShip() || selShip().hp <= 0) { const m = mine()[0]; if (m) sel = m.id; }
@@ -1072,6 +1083,14 @@ function frame(now) {
 }
 
 // ---------------- scenario picker ----------------
+function exportMatch() {
+  if (!recorder || !recorder.rec.turns.length) return null;
+  if (!gameOver) recorder.finish(evaluate(SCENARIOS[scenarioKey].objective, world.ships, escaped, matchInfo.ships), turn - 1);
+  recorder.rec.meta.game = CODE;
+  const r = downloadMatch(recorder.rec);
+  console.log(`[export] ${r.name} ${(r.bytes / 1024).toFixed(1)} KB`);
+  return r;
+}
 function showMenu() {
   const el = document.getElementById('menu');
   const opt = (obj, cur) => Object.entries(obj).map(([k, v]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${typeof v === 'string' ? v : k[0].toUpperCase() + k.slice(1) + ' (' + v + ' m apart)'}</option>`).join('');
@@ -1080,8 +1099,9 @@ function showMenu() {
     <div class="mopts"><label>Approach <select id="mApproach"><option value="random">Random</option>${opt(APPROACHES, match.approach)}</select></label>
     <label>Distance <select id="mDistance">${opt(DISTANCES, match.distance)}</select></label>
     <label><input type="checkbox" id="mRocks" ${match.rocks ? 'checked' : ''}> Asteroid cover</label></div>
-    <button class="go" id="mStart">START</button></div>`;
+    <button class="go" id="mStart">START</button>${recorder?.rec.turns.length ? ` <button id="mExport" title="Save the match in progress as a small file you can share (for AI tuning)">Export current match (${recorder.rec.turns.length} turns)</button>` : ''}</div>`;
   el.querySelectorAll('.mcard').forEach((b) => b.onclick = () => { scenarioKey = b.dataset.k; el.querySelectorAll('.mcard').forEach((x) => x.classList.toggle('on', x === b)); });
+  el.querySelector('#mExport')?.addEventListener('click', exportMatch);
   el.querySelector('#mStart').onclick = () => {
     match.approach = el.querySelector('#mApproach').value; match.distance = el.querySelector('#mDistance').value; match.rocks = el.querySelector('#mRocks').checked; match.seed = null;
     el.style.display = 'none'; newGame();
@@ -1095,4 +1115,4 @@ if (!URLP.get('scenario')) showMenu(); // straight into a match only from a deep
 cam.snapQ = true;
 requestAnimationFrame(frame);
 // debug handle for automated checks
-window.__tf = { get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };
+window.__tf = { exportMatch, get recorder() { return recorder; }, get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };

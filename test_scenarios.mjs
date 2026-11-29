@@ -16,13 +16,13 @@ for (const [key, sc] of Object.entries(SCENARIOS)) {
     for (t = 1; t <= 45; t++) {
       const cmds = {}, live = (tm) => world.ships.filter((s) => s.team === tm && s.hp > 0);
       const t0 = performance.now();
-      for (const me of live('a').concat(live('b'))) { const foe = me.team === 'a' ? 'b' : 'a'; const r = planShip(me, live(foe), live(me.team).filter((x) => x.id !== me.id), last, { targetId: tg[me.id], exit: exits[me.id] }); cmds[me.id] = r.cmd; tg[me.id] = r.targetId; }
+      for (const me of live('a').concat(live('b'))) { const foe = me.team === 'a' ? 'b' : 'a'; const r = planShip(me, live(foe), live(me.team).filter((x) => x.id !== me.id), last, { targetId: tg[me.id], exit: exits[me.id], rngKey: `${seed}:${t}:${me.id}` }); cmds[me.id] = r.cmd; tg[me.id] = r.targetId; }
       planMs = Math.max(planMs, performance.now() - t0);
       const r = S.resolveTurn(world, cmds); world = r.world; Object.assign(last, cmds); rockHits += r.events.filter((e) => e.type === 'rock').length;
       for (const sh of [...world.ships]) if (sh.hp > 0 && exits[sh.id] && S.len(S.sub(sh.pos, exits[sh.id])) <= 200) { escaped.push(sh); world.ships = world.ships.filter((x) => x.id !== sh.id); }
       res = evaluate(sc.objective, world.ships, escaped, m.ships);
       if (res.done) break;
     }
-    console.log(`${key.padEnd(10)} ${seed} ${m.approach.padEnd(9)} -> ${res.done ? (res.win ? 'WIN ' : 'LOSS') : 'unfinished'} after ${Math.min(t, 45)} turns: ${res.title} | ${res.status} | rocks ${m.rocks.length}, ship-rock impacts ${rockHits}, slowest AI turn ${planMs.toFixed(0)} ms`);
+    console.log(`${key.padEnd(10)} ${seed} ${m.approach.padEnd(9)} -> ${res.done ? (res.win ? 'WIN ' : 'LOSS') : 'unfinished'} after ${Math.min(t, 45)} turns: ${res.done ? res.title : 'UNFINISHED'} | ${res.status} | rocks ${m.rocks.length}, ship-rock impacts ${rockHits}, slowest AI turn ${planMs.toFixed(0)} ms`);
   }
 }

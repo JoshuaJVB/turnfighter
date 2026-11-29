@@ -1,0 +1,36 @@
+  50/600 matches, 25 s
+  100/600 matches, 46 s
+  150/600 matches, 66 s
+  200/600 matches, 86 s
+  250/600 matches, 100 s
+  300/600 matches, 111 s
+  350/600 matches, 124 s
+  400/600 matches, 136 s
+  450/600 matches, 153 s
+  500/600 matches, 170 s
+  550/600 matches, 187 s
+  600/600 matches, 202 s
+A = ai_zerog.js   B = ai.js   seeds test-0..99, sides swapped, rocks on, max 45 turns, 600 matches in 202 s
+
+== instant3v3: 200 matches (100 pairs)
+  A score 99.3% ± 1.1  (Elo 849, 95% 691..Infinity)   A W/D/L 198/1/1   draw rate 1%
+  side a won 99, side b won 100, draws 1; mean turns 15.9
+  A: shots 504, hit ratio 2.3%, kills 2.98, flak hits 0.0, first shot t1.1 (never 0), first hit t3.2 (never 0), exposed 4.6 s, joust 1.0 s, range 836 m, rock hits 0.04, joust kills 116/595, pred err 93.8 m
+  B: shots 232, hit ratio 1.2%, kills 0.34, flak hits 0.0, first shot t1.3 (never 0), first hit t5.0 (never 32), exposed 13.8 s, joust 1.0 s, range 828 m, rock hits 0.01, joust kills 38/67, pred err 52.1 m
+  A modes: approach 19%, dodge out 18%, dodge back 17%, close 46%
+  draw seeds (first 8): test-35
+
+== intercept: 200 matches (100 pairs)
+  A score 72.0% ± 4.9  (Elo 164, 95% 124..209)   A W/D/L 144/0/56   draw rate 0%
+  side a won 156, side b won 44, draws 0; mean turns 9.4
+  A: shots 269, hit ratio 7.4%, kills 2.23, flak hits 1.8, first shot t1.1 (never 0), first hit t2.9 (never 0), exposed 1.2 s, joust 0.1 s, range 916 m, rock hits 0.03, joust kills 50/445, pred err 66.0 m
+  B: shots 167, hit ratio 7.2%, kills 0.73, flak hits 2.3, first shot t1.4 (never 0), first hit t3.2 (never 10), exposed 5.4 s, joust 0.1 s, range 913 m, rock hits 0.01, joust kills 46/147, pred err 40.7 m
+  A modes: approach 27%, dodge out 20%, dodge back 19%, close 34%
+
+== escort: 200 matches (100 pairs)
+  A score 74.5% ± 4.9  (Elo 186, 95% 144..235)   A W/D/L 149/0/51   draw rate 0%
+  side a won 49, side b won 151, draws 0; mean turns 9.2
+  A: shots 345, hit ratio 5.4%, kills 2.35, flak hits 1.7, first shot t1.1 (never 0), first hit t2.5 (never 0), exposed 2.0 s, joust 0.1 s, range 923 m, rock hits 0.03, joust kills 72/471, pred err 75.1 m
+  B: shots 263, hit ratio 4.3%, kills 1.09, flak hits 2.3, first shot t1.2 (never 0), first hit t2.8 (never 5), exposed 6.8 s, joust 0.1 s, range 906 m, rock hits 0.03, joust kills 47/218, pred err 42.7 m
+  A modes: approach 27%, dodge out 21%, dodge back 20%, close 32%
+per-match results: checks\harness\judge_v2_vs_v1.json

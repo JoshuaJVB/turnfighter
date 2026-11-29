@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
+
+# AI harness per-match results (large; the .txt summaries are kept)
+checks/harness/*.json

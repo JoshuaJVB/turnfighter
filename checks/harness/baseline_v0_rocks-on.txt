@@ -1,0 +1,33 @@
+  50/600 matches, 85 s
+  100/600 matches, 149 s
+  150/600 matches, 227 s
+  200/600 matches, 286 s
+  250/600 matches, 315 s
+  300/600 matches, 340 s
+  350/600 matches, 367 s
+  400/600 matches, 395 s
+  450/600 matches, 432 s
+  500/600 matches, 468 s
+  550/600 matches, 505 s
+  600/600 matches, 538 s
+A = ai_versions/v0.js   B = ai_versions/v0.js   seeds tune-0..99, sides swapped, rocks on, max 45 turns, 600 matches in 538 s
+
+== instant3v3: 200 matches (100 pairs)
+  A score 50.0% ± 0.0  (Elo 0, 95% 0..0)   A W/D/L 18/164/18   draw rate 82%
+  side a won 12, side b won 24, draws 164; mean turns 43.5
+  A: shots 442, hit ratio 1.2%, kills 1.05, flak hits 0.0, first shot t1.6 (never 0), first hit t8.0 (never 8), exposed 11.5 s, joust 0.5 s, range 795 m, rock hits 0.03, joust kills 38/210, pred err 63.2 m
+  B: shots 442, hit ratio 1.2%, kills 1.05, flak hits 0.0, first shot t1.6 (never 0), first hit t8.0 (never 8), exposed 11.5 s, joust 0.5 s, range 795 m, rock hits 0.03, joust kills 38/210, pred err 63.2 m
+  draw seeds (first 8): tune-5 tune-4 tune-2 tune-1 tune-6 tune-7 tune-9 tune-8
+
+== intercept: 200 matches (100 pairs)
+  A score 50.0% ± 0.0  (Elo 0, 95% 0..0)   A W/D/L 100/0/100   draw rate 0%
+  side a won 118, side b won 82, draws 0; mean turns 17.1
+  A: shots 221, hit ratio 5.9%, kills 0.75, flak hits 2.7, first shot t1.9 (never 0), first hit t4.7 (never 2), exposed 2.4 s, joust 0.0 s, range 774 m, rock hits 0.04, joust kills 18/150, pred err 40.9 m
+  B: shots 221, hit ratio 5.9%, kills 0.75, flak hits 2.7, first shot t1.9 (never 0), first hit t4.7 (never 2), exposed 2.4 s, joust 0.0 s, range 774 m, rock hits 0.04, joust kills 18/150, pred err 40.9 m
+
+== escort: 200 matches (100 pairs)
+  A score 50.0% ± 0.0  (Elo 0, 95% 0..0)   A W/D/L 100/0/100   draw rate 0%
+  side a won 134, side b won 66, draws 0; mean turns 16.6
+  A: shots 307, hit ratio 3.6%, kills 1.05, flak hits 2.8, first shot t1.7 (never 0), first hit t3.9 (never 3), exposed 4.0 s, joust 0.1 s, range 759 m, rock hits 0.02, joust kills 19/210, pred err 44.5 m
+  B: shots 307, hit ratio 3.6%, kills 1.05, flak hits 2.8, first shot t1.7 (never 0), first hit t3.9 (never 3), exposed 4.0 s, joust 0.1 s, range 759 m, rock hits 0.02, joust kills 19/210, pred err 44.5 m
+per-match results: checks\harness\baseline_v0_rocks-on.json

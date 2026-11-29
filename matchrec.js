@@ -1,0 +1,54 @@
+// Match recorder: a small file per match that (1) replays the match exactly and (2) can be analysed even if the
+// sim changes later. Kept small enough to share on Discord without Nitro (a 45-turn 3v3 is well under 100 KB).
+//
+// Format 'turnfighter-match' v1:
+//   meta:   game code hash, date, scenario, seed, approach, distance, rocks, ships [{id, team, type}]
+//   turns:  one entry per resolved turn:
+//     n       turn number
+//     planS   seconds the player spent planning this turn
+//     cmds    { shipId: [main, retro, strafe, vert, pitch, roll, yaw, fire, brake] }  every ship, full precision
+//             (exact inputs: with the seed these replay the match exactly, no AI needed)
+//     tgt     { shipId: targetId } the player's chosen target per ship (AI targets for AI ships)
+//     s       { shipId: [px,py,pz, vx,vy,vz, qx,qy,qz,qw, hp] } state at the START of the turn, rounded
+//             (cm / mm/s / 1e-5; analysis can use these without re-running the sim)
+//     ev      [[frame, type, by, on, damage]] hits and rock impacts this turn
+//   end:    { done, title, status, turns }
+export const CMD_KEYS = ['main', 'retro', 'strafe', 'vert', 'pitch', 'roll', 'yaw', 'fire', 'brake'];
+const r2 = (x) => Math.round(x * 100) / 100, r5 = (x) => Math.round(x * 1e5) / 1e5;
+
+export function packCmd(c) { return CMD_KEYS.map((k) => (k === 'fire' || k === 'brake' ? (c[k] ? 1 : 0) : c[k] ?? 0)); }
+export function unpackCmd(a) { const c = {}; CMD_KEYS.forEach((k, i) => { c[k] = k === 'fire' || k === 'brake' ? !!a[i] : a[i]; }); return c; }
+export function packState(s) { return [...s.pos.map(r2), ...s.vel.map(r2), ...s.q.map(r5), r2(s.hp)]; }
+
+export function createRecorder(meta) {
+  const rec = { format: 'turnfighter-match', v: 1, meta: { ...meta, date: new Date().toISOString() }, turns: [], end: null };
+  return {
+    rec,
+    turn(n, planS, ships, cmds, targets, events) {
+      const s = {}, c = {}, tgt = {};
+      for (const sh of ships) { if (sh.hp <= 0) continue; s[sh.id] = packState(sh); if (cmds[sh.id]) c[sh.id] = packCmd(cmds[sh.id]); if (targets[sh.id]) tgt[sh.id] = targets[sh.id]; }
+      const ev = events.filter((e) => e.type === 'hit' || e.type === 'rock').map((e) => [e.frame, e.type, e.by ?? null, e.on, r2(e.damage)]);
+      rec.turns.push({ n, planS: Math.round(planS * 10) / 10, cmds: c, tgt, s, ev });
+    },
+    finish(res, turns) { rec.end = { done: !!res?.done, title: res?.done ? res.title : 'UNFINISHED', status: res?.status ?? '', turns }; },
+  };
+}
+
+// Browser download of the record as a .json file.
+export function download(rec) {
+  const m = rec.meta, name = `turnfighter_${m.scenario}_${String(m.seed).replace(/[^\w-]/g, '')}_${m.date.slice(0, 16).replace(/[:T]/g, '-')}.json`;
+  const blob = new Blob([JSON.stringify(rec)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  return { name, bytes: blob.size };
+}
+
+// Hash of the game's own code, so a record says which version played it (a replay needs the same sim).
+export async function codeHash(files = ['sim.js', 'ai.js', 'ai_zerog.js', 'spawn.js', 'objectives.js', 'data/ships.js', 'data/weapons.js', 'data/scenarios.js']) {
+  let h = 2166136261;
+  for (const f of files) {
+    const t = await (await fetch(f, { cache: 'no-store' })).text();
+    for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
