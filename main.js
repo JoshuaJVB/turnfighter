@@ -897,14 +897,16 @@ function updateCamera(dt, a, b) {
   let desiredPos, desiredTgt, desiredUp = new THREE.Vector3(0, 1, 0).applyQuaternion(basis);
   const o = activeOrbit();
   if (cam.padlock && b && b.hp > 0) {
-    // lock-on = the normal orbit camera (same drag, zoom and world-up), except its zero heading points
-    // away from the target, so with no drag the enemy sits beyond your ship. Drag still orbits as usual.
-    const away = T.clone().sub(v(b.pos)).normalize();
-    const baseAz = Math.atan2(away.x, away.z), baseEl = Math.asin(clamp(away.y, -1, 1));
-    const az = o.az + baseAz, el = clamp(o.el + baseEl * 0.6, -1.45, 1.45);
+    // lock-on = the normal orbit camera (same drag, zoom and world-up) centred on the TARGET ship: drag orbits
+    // the target, the wheel zooms on it. Zero heading = the side facing your ship, so with no drag you see the
+    // target from your direction. (Before: it orbited your ship while staring at the target 1.5 km away, so a
+    // drag turned the view ~3 deg and slid your ship off screen.)
+    const P = v(b.pos), toMe = T.clone().sub(P).normalize();
+    const baseAz = Math.atan2(toMe.x, toMe.z), baseEl = Math.asin(clamp(toMe.y, -1, 1));
+    const az = o.az + baseAz, el = clamp(o.el + baseEl, -1.45, 1.45);
     const off = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(o.dist);
-    desiredPos = T.clone().add(off);
-    desiredTgt = v(b.pos); // look AT the target: it sits mid-screen, your ship below it (camera is behind you, on the enemy line)
+    desiredPos = P.clone().add(off);
+    desiredTgt = P;
   } else {
     const off = new THREE.Vector3(Math.sin(o.az) * Math.cos(o.el), Math.sin(o.el), Math.cos(o.az) * Math.cos(o.el)).multiplyScalar(o.dist).applyQuaternion(basis);
     desiredPos = T.clone().add(off);
