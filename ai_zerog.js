@@ -39,6 +39,17 @@ export const ZG = {
                       // so on the Big rock map the pilot accepted 1.5-damage bumps; ships have 3 hp) 2026-11-29
   SKIRT: 20,          // m/s outward drift on the rock-skirting candidates (0 = no skirting candidates)
   W_COAST: 5,         // ... penalty per m/s of speed toward that rock (2026-11-29, maps: big rocks need braking early)
+  // Flight controller (docs/CUTS-PLAN.md step 4, 2026-11-29). Off = one fixed input set per turn (milestone-2 pilot).
+  // On = each candidate is FLOWN by a rule re-decided every CTRL_STEP frames from the ship's own predicted state
+  // (nose on the lead of the target's predicted path, thrust toward the wanted velocity from the current attitude,
+  // sideways push away from a rock ahead); recorded as turn cuts, the same format the player cuts with.
+  CTRL: false,
+  CTRL_STEP: 5,       // frames between decisions: 5 x 0.02 s = 0.1 s, the player's cut snap
+  CTRL_CUTS: null,    // pilot skill: at most this many cuts a turn (sets CTRL on and CTRL_STEP to the turn split into
+                      // CTRL_CUTS + 1 equal parts, rounded up to the 0.1 s grid: 5 -> 0.4 s, 3 -> 0.6 s, 1 -> 1.2 s; 0 = off)
+  CTRL_TAU_MIN: 0.5,  // s: the velocity goal is chased over the time left in the turn, but never faster than this
+  CTRL_EPS: 0.04,     // a new decision within this of the current inputs (every axis) keeps the current ones: fewer parts
+  CTRL_ROCK_LOOK: 1.5, // s of flight ahead checked for rocks; a rock there gets a full sideways push away from it
 };
 const T = S.FRAMES_PER_TURN * S.SCRAMBLE.DT;
 const AIM_SCALES = [0.15, 0.3, 0.5, 0.75, 1];
@@ -59,6 +70,49 @@ function thrustFor(me, vWant, aimDir) {
   c.strafe = clamp(b[0] / D.A_RCS, -1, 1);
   c.vert = clamp(b[1] / D.A_RCS, -1, 1);
   return c;
+}
+
+// Flight controller (ZG.CTRL): fly one candidate step by step. Every Z.CTRL_STEP frames it re-decides the inputs from
+// the ship's OWN predicted state; other ships appear only as their predicted paths (tPath = the same guess the scorer
+// uses), never their real orders for this turn. Returns the path and the inputs as turn parts [{ t, cmd }]; a decision
+// within CTRL_EPS of the current inputs keeps them exactly, so the parts fly exactly this path (S.predict(me, parts)).
+const DT = S.SCRAMBLE.DT;
+// Lead for MY nose weapon (2026-11-29: before, every lead used the gun's 1000 m/s, so a shotgun pilot (900 m/s pellets)
+// aimed for the wrong muzzle speed). For the gun this is exactly the old S.leadPoint default.
+const noseWeapon = (s) => { const m = S.defOf(s).mounts.find((x) => x.type === 'fixed'); return WEAPONS[m ? m.weapon : 'gun']; };
+const leadFor = (w) => (a, b) => S.leadPoint(a, b, w.speed, w.life);
+const nearly = (a, b, e) => ['main', 'retro', 'strafe', 'vert', 'pitch', 'roll', 'yaw'].every((k) => Math.abs(a[k] - b[k]) <= e);
+function flyController(me, cand, tPath, Z) {
+  const lead = leadFor(noseWeapon(me));
+  const D = S.defOf(me), N = S.FRAMES_PER_TURN, parts = [], path = [S.cloneShip(me)];
+  let cur = me, cmd = null;
+  for (let i = 1; i <= N; i++) {
+    if ((i - 1) % Z.CTRL_STEP === 0) {
+      const tp = tPath[i - 1], L = lead(cur, tp), aim = L ? L.dir : S.norm(S.sub(tp.pos, cur.pos));
+      const tau = Math.max((N - i + 1) * DT, Z.CTRL_TAU_MIN);
+      const c = aimCommand(cur, aim, S.neutralControls());
+      c.pitch *= cand.k; c.yaw *= cand.k;
+      const b = S.qrot(inv(cur.q), S.scl(S.sub(cand.vW, cur.vel), 1 / tau)), fwd = -b[2]; // wanted acceleration, body frame
+      c.main = fwd > 0 ? clamp(fwd / D.A_MAIN, 0, 1) : 0;
+      c.retro = fwd < 0 ? clamp(-fwd / D.A_RETRO, 0, 1) : 0;
+      c.strafe = clamp(b[0] / D.A_RCS, -1, 1); c.vert = clamp(b[1] / D.A_RCS, -1, 1);
+      if (cand.dg) { c.strafe = cand.dg[0]; c.vert = cand.dg[1]; }
+      else if (Z.CTRL_ROCK_LOOK > 0 && S.getRocks().length) {
+        const k = S.segmentRock(cur.pos, S.scl(cur.vel, Z.CTRL_ROCK_LOOK));
+        if (k) { // push away from the rock, across my direction of travel
+          const v = S.norm(cur.vel), rel = S.sub(cur.pos, k.pos);
+          let off = S.sub(rel, S.scl(v, S.dot(rel, v)));
+          if (S.len(off) < 1e-3) off = S.cross(v, Math.abs(v[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]);
+          const a = S.qrot(inv(cur.q), S.norm(off));
+          const m = Math.max(Math.abs(a[0]), Math.abs(a[1]), 1e-6);
+          c.strafe = clamp(a[0] / m, -1, 1); c.vert = clamp(a[1] / m, -1, 1);
+        }
+      }
+      if (!cmd || !nearly(c, cmd, Z.CTRL_EPS)) { cmd = c; parts.push({ t: +((i - 1) * DT).toFixed(1), cmd }); }
+    }
+    cur = S.step(cur, cmd); path.push(cur);
+  }
+  return { path, parts };
 }
 
 // The velocity I want at the end of this turn (world frame), for the given phase and parameters.
@@ -87,7 +141,8 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
   if (S.defOf(me).role === 'bomber') return planBomber(me, opts.exit, opts);
   if (!hostiles.length) return { cmd: { ...S.neutralControls() }, targetId: null };
   const mem = opts.mem ?? {};
-  const Z = opts.zg ? { ...ZG, ...opts.zg } : ZG; // per-call overrides (sweeps) without touching the shared ZG
+  let Z = opts.zg ? { ...ZG, ...opts.zg } : ZG; // per-call overrides (sweeps, pilot skill) without touching the shared ZG
+  if (Z.CTRL_CUTS != null) Z = { ...Z, CTRL: Z.CTRL_CUTS > 0, CTRL_STEP: 5 * Math.ceil(S.FRAMES_PER_TURN / (Z.CTRL_CUTS + 1) / 5) };
   const rnd = makeRng((opts.rngKey ?? `${me.id}:${me.t}`) + ':zg');
   // target: same rule as v1 (keep, else nearest bomber, else nearest)
   let target = hostiles.find((h) => h.id === opts.targetId);
@@ -107,7 +162,8 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
   // opts.guard = { station, vel } (squadron tier, close escort): hold a station moving with the bombers instead of
   // flying at the target; the nose still tracks the target so it can shoot what comes near.
   const phase = opts.guard ? 'guard' : r > Z.SWITCH ? 'approach' : 'close';
-  const L0 = S.leadPoint(me, target), aimDir = L0 ? L0.dir : S.norm(S.sub(target.pos, me.pos));
+  const lead = leadFor(noseWeapon(me));
+  const L0 = lead(me, target), aimDir = L0 ? L0.dir : S.norm(S.sub(target.pos, me.pos));
 
   // dodge pairs on the approach: out one turn, back the next (the return is forced once a dodge is started)
   const fighters = hostiles.filter((h) => S.defOf(h).role !== 'bomber');
@@ -138,6 +194,7 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
     }
     for (const vW of vWs)
     for (const dg of dodges) {
+      if (Z.CTRL) { for (const k of AIM_SCALES) cands.push({ ctrl: true, k, vW, dg }); continue; }
       const c0 = thrustFor(me, vW, aimDir);
       if (dg) { c0.strafe = dg[0]; c0.vert = dg[1]; }
       // turn-rate scales: the aim command comes from the START error and is held for the whole turn, so at full
@@ -160,7 +217,9 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
   const fPaths = friends.map((f) => S.predict(f, assumedCmds[f.id] ?? f.ctl));
   let best = null;
   for (const cand of cands) {
-    const path = S.predict(me, cand.c);
+    let path;
+    if (cand.ctrl) { const f = flyController(me, cand, tPath, Z); path = f.path; cand.parts = f.parts; cand.c = f.parts[0].cmd; }
+    else path = S.predict(me, cand.c);
     let sc = 0;
     for (let i = 1; i < path.length; i++) if (path[i].rockHit) sc -= (Z.W_ROCK_HIT ?? W.rockImpact) * path[i].rockHit.damage;
     if (Z.COAST_LOOK && rocks.length) { // one-turn plans can't see a big rock until it's too late to stop
@@ -170,7 +229,7 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
     for (const fi of [38, 77, S.FRAMES_PER_TURN]) {
       const e = path[fi], p = tPath[fi], w = fi === S.FRAMES_PER_TURN ? W.endW : 1;
       for (const k of (rocks.length ? S.rocksNear(e.pos, e.pos, W.rockClear) : rocks)) { const gap = S.len(S.sub(e.pos, k.pos)) - k.r - W.rockClear; if (gap < 0) sc += gap * W.rockGap; }
-      const L = S.leadPoint(e, p);
+      const L = lead(e, p);
       sc -= w * deg(S.fwdOf(e.q), L ? L.dir : S.norm(S.sub(p.pos, e.pos))) * Z.W_AIM;
       for (const h of hostiles) {
         const hp = hPaths[h.id][fi], toH = S.sub(hp.pos, e.pos), dH = S.len(toH);
@@ -190,11 +249,13 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
   // fire if the nose comes within fireDeg of the lead at a check frame (as v1)
   let fire = false;
   for (const fi of [38, 77, S.FRAMES_PER_TURN]) {
-    const e = best.path[fi], L = S.leadPoint(e, tPath[fi]);
+    const e = best.path[fi], L = lead(e, tPath[fi]);
     if (L && deg(S.fwdOf(e.q), L.dir) < W.fireDeg) fire = true;
   }
   const dg = best.cand.dg;
   if (dg) { mem.dodgeOut = !(mem.dodge && mem.dodgeOut); mem.dodge = dg; } else { mem.dodgeOut = false; mem.dodge = null; }
   const mode = best.cand.c.brake ? 'brake' : dg ? (mem.dodgeOut ? 'dodge out' : 'dodge back') : phase;
-  return { cmd: { ...best.cand.c, fire }, targetId: target.id, mode };
+  if (best.cand.parts && best.cand.parts.length > 1) // controller: the turn as parts (the trigger decision is still one per turn)
+    return { cmd: best.cand.parts.map((x) => ({ t: x.t, cmd: { ...x.cmd, fire } })), targetId: target.id, mode, parts: best.cand.parts.length, path: best.path };
+  return { cmd: { ...best.cand.c, fire }, targetId: target.id, mode, parts: 1, path: best.path };
 }

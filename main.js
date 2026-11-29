@@ -215,7 +215,7 @@ function makeRibbon() {
   const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
   mesh.frustumCulled = false; scene.add(mesh); return mesh;
 }
-function setRibbon(mesh, states, halfW, color, alpha) {
+function setRibbon(mesh, states, halfW, color, alpha, fac = null) { // fac(i): extra alpha factor per sample (turn cuts: the edited part brighter)
   const n = states.length, pos = new Float32Array(n * 2 * 3), col = new Float32Array(n * 2 * 4), idx = [];
   const c = new THREE.Color(color), cg = new THREE.Color(PAL.gaining), cl = new THREE.Color(PAL.stress), tmp = new THREE.Color();
   for (let i = 0; i < n; i++) {
@@ -228,7 +228,8 @@ function setRibbon(mesh, states, halfW, color, alpha) {
     tmp.copy(c).lerp(dv > 0 ? cg : cl, Math.min(1, Math.abs(dv) / 15) * 0.8);
     const u = i / (n - 1);
     const fade = Math.min(1, u / 0.05, (1 - u) / 0.05 + 0.6); // KnownGradientAlpha-ish: fade in at start
-    col.set([tmp.r, tmp.g, tmp.b, alpha * fade], i * 8); col.set([tmp.r, tmp.g, tmp.b, alpha * fade], i * 8 + 4);
+    const al = alpha * fade * (fac ? fac(i) : 1);
+    col.set([tmp.r, tmp.g, tmp.b, al], i * 8); col.set([tmp.r, tmp.g, tmp.b, al], i * 8 + 4);
     if (i < n - 1) { const o = i * 2; idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2); }
   }
   mesh.geometry.dispose();
@@ -352,6 +353,7 @@ let recorder = null, planStart = 0, CODE = '?'; // match recorder (Export match)
 codeHash().then((h) => { CODE = h; }).catch(() => {});
 let matchLog = [], mr = null; // every resolved turn of this match; mr = full-match replay state
 let aiMem = {}; // per-ship AI pilot memory (dodge pairs)
+const partSel = {}; // ship id -> which part of its turn the cockpit edits (turn cuts)
 let world, cmds, cmd, lastCmds, targets, aiTargets, sel, turn, phase, lastResult, replay, plan, plans, projs, gameOver;
 const shipById = (id) => world.ships.find((s) => s.id === id);
 const alive = (team) => world.ships.filter((s) => s.team === team && s.hp > 0);
@@ -371,6 +373,8 @@ function newGame() {
   clearViews();
   const seed = match.seed ?? String(Math.floor(Math.random() * 1e9));
   matchInfo = buildMatch(SCENARIOS[scenarioKey], { approach: match.approach, distance: match.distance, seed, map: mapOf(match) });
+  // played loadout (scenario.playTypes, none set today). Types don't move spawns or the map.
+  for (const e of matchInfo.ships) e.type = SCENARIOS[scenarioKey].playTypes?.[e.id] ?? e.type;
   S.setRocks(matchInfo.rocks); drawRocks(matchInfo.rocks);
   // approach is stored as the SETTING (e.g. 'random'), not the resolved type: buildMatch draws from the seed to resolve it
   recorder = createRecorder({ game: CODE, bombers: BOMBER_PRESET ? BOMBER_CURRENT : 'old', enemyGhosts: 'truth', // AI plans first; red ghosts = its real orders (2026-11-29)
@@ -382,7 +386,8 @@ function newGame() {
   console.log(`[match] ${scenarioKey}, approach ${matchInfo.approach}, distance ${match.distance}, map ${matchInfo.map}, seed ${seed}, rocks ${matchInfo.rocks.length}`);
   world.ships.forEach(makeView);
   cmds = {}; lastCmds = {}; targets = {}; aiTargets = {}; aiMem = {};
-  for (const s of world.ships) { lastCmds[s.id] = { ...S.neutralControls(), main: 0.3 }; if (commandable(s)) cmds[s.id] = { ...lastCmds[s.id] }; }
+  for (const s of world.ships) { lastCmds[s.id] = { ...S.neutralControls(), main: 0.3 }; if (commandable(s)) cmds[s.id] = [{ t: 0, cmd: { ...lastCmds[s.id] } }]; }
+  for (const k of Object.keys(partSel)) delete partSel[k];
   turn = 1; phase = 'planning'; lastResult = null; replay = null; gameOver = null; plan = null; matchLog = []; mr = null; aiPlan = null;
   planAI();
   document.getElementById('mrbar').style.display = 'none';
@@ -392,9 +397,38 @@ function newGame() {
 }
 function select(id, snap = false) {
   const s = shipById(id); if (!s || !commandable(s) || s.hp <= 0) return;
-  sel = id; cmd = cmds[id];
+  sel = id; partSel[id] = clamp(partSel[id] ?? 0, 0, cmds[id].length - 1); cmd = cmds[id][partSel[id]].cmd;
   if (snap) cam.snapQ = true;
   syncControls(); if (phase === 'planning') recomputePlan(); buildRoster();
+}
+// ---- turn cuts (docs/CUTS-PLAN.md step 3). Each of your ships' orders is a list of parts [{ t, cmd }], t in s from
+// the start of the turn, snapped to 0.1 s; the cockpit edits ONE part (partSel). One part = exactly the old single order.
+const CUT_SNAP = 0.1, TURN_T = S.SCRAMBLE.TURN_SIM_TIME;
+const orderOf = (id) => (cmds[id].length === 1 ? cmds[id][0].cmd : cmds[id]);
+const partAt = (parts, t) => { let k = 0; while (k + 1 < parts.length && parts[k + 1].t <= t + 1e-9) k++; return k; };
+const snapT = (t, lo, hi) => +clamp(Math.round(t / CUT_SNAP) * CUT_SNAP, lo, hi).toFixed(1);
+function selectPart(k) {
+  const p = cmds[sel]; if (!p) return;
+  partSel[sel] = clamp(k, 0, p.length - 1); cmd = p[partSel[sel]].cmd; onCmdChanged();
+}
+// cut the selected ship's turn at time t: the new part starts with the inputs of the part it splits, so nothing moves
+// until you edit it; the cockpit then edits the new part (you cut to change what comes after)
+function cutAt(t) {
+  const p = cmds[sel]; if (!p || phase !== 'planning') return;
+  t = snapT(t, CUT_SNAP, TURN_T - CUT_SNAP);
+  const j = p.findIndex((x) => Math.abs(x.t - t) < 1e-6); if (j >= 0) return selectPart(j);
+  const k = partAt(p, t); p.splice(k + 1, 0, { t, cmd: { ...p[k].cmd } }); selectPart(k + 1);
+}
+// remove cut k (k >= 1): the part before it carries on to the next cut
+function removeCut(k) {
+  const p = cmds[sel]; if (!p || k < 1 || k >= p.length || phase !== 'planning') return;
+  p.splice(k, 1); selectPart(partSel[sel] >= k ? partSel[sel] - 1 : partSel[sel]);
+}
+function moveCut(k, t) {
+  const p = cmds[sel]; if (!p || k < 1 || k >= p.length || phase !== 'planning') return;
+  const lo = p[k - 1].t + CUT_SNAP, hi = (p[k + 1]?.t ?? TURN_T) - CUT_SNAP;
+  if (lo > hi + 1e-9) return;
+  const nt = snapT(t, lo, hi); if (nt !== p[k].t) { p[k].t = nt; onCmdChanged(); }
 }
 function cycleSelection(dir = 1) {
   const m = mine(); if (!m.length) return;
@@ -407,7 +441,7 @@ function recomputePlan() {
   plans = {}; projs = {};
   for (const s of world.ships) {
     if (s.hp <= 0) continue;
-    if (commandable(s)) plans[s.id] = S.predict(s, cmds[s.id]);
+    if (commandable(s)) plans[s.id] = S.predict(s, orderOf(s.id));
     else projs[s.id] = S.predict(s, (aiPlan?.turn === turn && aiPlan.cmds[s.id]) || lastCmds[s.id]);
   }
   const ghost = plans[sel];
@@ -435,7 +469,9 @@ function drawPlans() {
     if (!path || s.hp <= 0) { vw.rib.visible = vw.ghost.visible = false; continue; }
     vw.rib.visible = vw.ghost.visible = show;
     const isSel = s.id === sel, isTgt = tgt && s.id === tgt.id;
-    if (s.team === 'a') setRibbon(vw.rib, path, isSel ? 6 : 4, PAL.you.proj, isSel ? PAL.you.projA : plans[s.id] ? 0.22 : 0.15);
+    const parts = cmds[s.id], sp = partSel[s.id] ?? 0;
+    const fac = isSel && parts?.length > 1 ? (i) => (partAt(parts, Math.max(0, i - 1) * S.SCRAMBLE.DT) === sp ? 1 : 0.4) : null; // state i comes from step i
+    if (s.team === 'a') setRibbon(vw.rib, path, isSel ? 6 : 4, PAL.you.proj, isSel ? PAL.you.projA : plans[s.id] ? 0.22 : 0.15, fac);
     else setRibbon(vw.rib, path, isTgt ? 5 : 3.5, PAL.foe.proj, isTgt ? 0.45 : 0.2);
     placeMesh(vw.ghost, path[path.length - 1]);
     vw.ghost.traverse((o) => { if (o.material) o.material.opacity = isSel || isTgt ? 0.45 : 0.18; });
@@ -468,7 +504,7 @@ function placeShips(ships) {
 // Scramble AircraftHasInteractedWarning (stick + pedals unchanged and guns off), widened here to every
 // control, because throttle, retro and RCS are real orders in this game.
 const ORDER_KEYS = ['pitch', 'roll', 'yaw', 'main', 'retro', 'strafe', 'vert'];
-const noNewOrders = (id) => { const c = cmds[id], l = lastCmds[id]; return ORDER_KEYS.every((k) => c[k] === l[k]) && !c.fire && !c.brake; };
+const noNewOrders = (id) => { const p = cmds[id], c = p[0].cmd, l = lastCmds[id]; return p.length === 1 && ORDER_KEYS.every((k) => c[k] === l[k]) && !c.fire && !c.brake; };
 
 // The AI commits FIRST, at the start of each planning phase (Scramble's AIShowTruth order). It only ever sees last
 // turn's orders (lastCmds), never yours, so this gives the same orders as planning at Commit did. Its real orders
@@ -480,7 +516,7 @@ function planAI() {
   const aiShips = alive('b').concat(alive('a').filter((x) => !commandable(x)));
   for (const me of aiShips) {
     const foe = me.team === 'a' ? 'b' : 'a';
-    const r = planShip(me, alive(foe), alive(me.team).filter((f) => f.id !== me.id), lastCmds, { targetId: aiTargets[me.id], exit: exits[me.id], rngKey: `${matchInfo.seed}:${turn}:${me.id}`, mem: (aiMem[me.id] ??= {}) });
+    const r = planShip(me, alive(foe), alive(me.team).filter((f) => f.id !== me.id), lastCmds, { targetId: aiTargets[me.id], exit: exits[me.id], rngKey: `${matchInfo.seed}:${turn}:${me.id}`, mem: (aiMem[me.id] ??= {}), zg: SCENARIOS[scenarioKey].pilots?.[me.id] });
     aiCmds[me.id] = r.cmd; aiTargets[me.id] = r.targetId;
   }
   aiPlan = { turn, cmds: aiCmds, ms: performance.now() - t0, n: aiShips.length };
@@ -488,11 +524,12 @@ function planAI() {
 
 function commitTurn() {
   if (phase !== 'planning' || gameOver) return;
+  scrub = null; cutDrag = null; tbDrag = null;
   const turnCmds = {};
-  for (const s of mine()) turnCmds[s.id] = { ...cmds[s.id] };
+  for (const s of mine()) turnCmds[s.id] = cmds[s.id].length === 1 ? { ...cmds[s.id][0].cmd } : cmds[s.id].map((x) => ({ t: x.t, cmd: { ...x.cmd } }));
   planAI();
   const t0 = performance.now();
-  for (const [id, c] of Object.entries(aiPlan.cmds)) turnCmds[id] = { ...c };
+  for (const [id, c] of Object.entries(aiPlan.cmds)) turnCmds[id] = Array.isArray(c) ? c.map((x) => ({ t: x.t, cmd: { ...x.cmd } })) : { ...c };
   const aiShips = Object.keys(aiPlan.cmds), aiMs = aiPlan.ms;
   const res = S.resolveTurn(world, turnCmds);
   recorder?.turn(turn, (t0 - planStart) / 1000, world.ships, turnCmds, { ...aiTargets, ...targets }, res.events);
@@ -507,7 +544,7 @@ function commitTurn() {
   console.log(`[turn ${turn}] max ghost-vs-real gap ${gap.toFixed(6)} m, enemy ghost gap ${foeGap.toFixed(6)} m, AI planned ${aiShips.length} ships in ${aiMs.toFixed(0)} ms, hits`, res.events.map((e) => `${e.by}>${e.on}`).join(',') || '-');
   lastResult = { ...res, cmds: turnCmds, startWorld: world, gap };
   world = res.world;
-  for (const [id, c] of Object.entries(turnCmds)) lastCmds[id] = { ...c };
+  for (const [id, c] of Object.entries(turnCmds)) lastCmds[id] = { ...S.lastCmd(c) }; // a cut turn: its last part
   startReplay(lastResult);
 }
 function startReplay(r) {
@@ -549,7 +586,9 @@ function endReplay() {
   document.getElementById('cockpit').classList.remove('locked');
   placeShips(world.ships);
   if (!selShip() || selShip().hp <= 0) { const m = mine()[0]; if (m) sel = m.id; }
-  if (cmds[sel]) cmd = cmds[sel];
+  // next turn starts from the last part's inputs, as one part (the cuts were for that turn)
+  for (const s of mine()) if (cmds[s.id] && lastCmds[s.id]) { cmds[s.id] = [{ t: 0, cmd: { ...lastCmds[s.id] } }]; partSel[s.id] = 0; }
+  if (cmds[sel]) cmd = cmds[sel][0].cmd;
   syncControls(); recomputePlan(); setPlanVisible(!gameOver); buildRoster();
 }
 let replayingOld = false;
@@ -669,7 +708,7 @@ function buildRoster() {
     const dead = s.hp <= 0, t = dead ? null : targetShip(s.id);
     const warn = !dead && noNewOrders(s.id);
     h += `<div class="rr ${s.id === sel ? 'sel' : ''} ${dead ? 'dead' : ''}" data-id="${s.id}"><b>${i + 1}</b> ${s.name} <span class="hp">${pips(s.hp, '#3990FF', s)}</span>` +
-      `<span class="tg">${dead ? 'destroyed' : '→ ' + (t ? t.name : '-')}</span>${cmds[s.id]?.fire && !dead ? '<span class="fire">GUNS</span>' : ''}${cmds[s.id]?.brake && !dead ? '<span class="fire" style="color:#9fe39f">BRAKE</span>' : ''}` +
+      `<span class="tg">${dead ? 'destroyed' : '→ ' + (t ? t.name : '-')}</span>${cmds[s.id]?.some((x) => x.cmd.fire) && !dead ? '<span class="fire">GUNS</span>' : ''}${cmds[s.id]?.some((x) => x.cmd.brake) && !dead ? '<span class="fire" style="color:#9fe39f">BRAKE</span>' : ''}` +
       `${warn ? '<span class="warn" title="No new orders: every control unchanged from last turn and guns off">⚠ no new orders</span>' : ''}</div>`;
   });
   const myBombers = world.ships.filter((s) => s.team === 'a' && !commandable(s)), myOut = escaped.filter((s) => s.team === 'a');
@@ -889,7 +928,12 @@ function zeroThrottles() { Object.assign(cmd, { main: 0, retro: 0, strafe: 0, ve
 const cam = { mode: 'free', focus: 'ship', padlock: false, orbit: { ship: { az: 0, el: 0.4, dist: 95 } }, /* ONE orbit: V only changes what it centres on (ship or ghost) */ pos: new THREE.Vector3(0, 30, 90), tgt: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0), smoothQ: new THREE.Quaternion() };
 let orbitDrag = null;
 renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
-renderer.domElement.addEventListener('pointerdown', (e) => { orbitDrag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY }; renderer.domElement.setPointerCapture(e.pointerId); });
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  const k = phase === 'planning' ? cutMarkAt(e.clientX, e.clientY) : null; // a cut marker on your ribbon: drag it / right-click removes it
+  if (k && e.button === 2) { removeCut(k); return; }
+  if (k && e.button === 0) { cutDrag = { k }; renderer.domElement.setPointerCapture(e.pointerId); return; }
+  orbitDrag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY }; renderer.domElement.setPointerCapture(e.pointerId);
+});
 const raycaster = new THREE.Raycaster();
 function pickShip(clientX, clientY) {
   const r = renderer.domElement.getBoundingClientRect();
@@ -919,13 +963,95 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   orbitDrag = { x: e.clientX, y: e.clientY };
 });
 renderer.domElement.addEventListener('pointerup', (e) => {
+  if (cutDrag) { cutDrag = null; return; }
   const click = orbitDrag && Math.hypot(e.clientX - orbitDrag.x0, e.clientY - orbitDrag.y0) < 5;
   orbitDrag = null;
-  if (!click || phase !== 'planning') return;
-  const id = pickShip(e.clientX, e.clientY), sh = id && shipById(id);
+  if (!click || phase !== 'planning' || e.button !== 0) return;
+  const id = pickShip(e.clientX, e.clientY);
+  // on your ribbon (and nearer to it than to any ship): cut / pick a part instead of selecting a ship
+  if (scrub && plan) {
+    const r = screenOf(plan.ghost[scrub.i].pos), dR = r ? Math.hypot(r[0] - e.clientX, r[1] - e.clientY) : Infinity;
+    const so = id && screenOf(shipById(id).pos), dS = so ? Math.hypot(so[0] - e.clientX, so[1] - e.clientY) : Infinity;
+    if (dR < dS) { clickTurnAt(scrub.i); return; }
+  }
+  const sh = id && shipById(id);
   if (!sh) return;
   if (sh.team === 'a') select(id); else setTarget(id);
 });
+renderer.domElement.addEventListener('pointerleave', () => { if (!cutDrag) scrub = null; });
+
+// ---------------- turn cuts: scrub and cut on the ribbon and the turn bar (docs/CUTS-PLAN.md step 3) ----------------
+// Hover the selected ship's ribbon (or the turn bar): every ghost, yours and the enemy's, shows where it is at that
+// moment. Click inside the part the cockpit is editing: cut there, and the cockpit edits the new part. Click inside
+// another part: the cockpit edits that part. Drag a cut marker to move it; right-click it (or Delete) to remove it.
+let scrub = null, cutDrag = null; // scrub = { i } frame of the selected ship's ghost path; cutDrag = { k } cut being dragged
+const screenOf = (p) => { const q = v(p).project(camera); return q.z > 1 ? null : [(q.x * 0.5 + 0.5) * innerWidth, (-q.y * 0.5 + 0.5) * innerHeight]; };
+function ribbonFrameAt(x, y, radius = 14) {
+  if (phase !== 'planning' || gameOver || !plan || !cmds[sel]) return null;
+  let best = null, bd = radius;
+  plan.ghost.forEach((st, i) => { const s = screenOf(st.pos); if (!s) return; const d = Math.hypot(s[0] - x, s[1] - y); if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+function cutMarkAt(x, y) {
+  const p = cmds[sel]; if (!p || !plan) return null;
+  for (let k = p.length - 1; k >= 1; k--) { const s = screenOf(plan.ghost[S.stepOf(p[k].t)].pos); if (s && Math.hypot(s[0] - x, s[1] - y) < 11) return k; }
+  return null;
+}
+function clickTurnAt(i) { // i = ghost frame (time i * DT)
+  const p = cmds[sel]; if (!p) return;
+  const k = partAt(p, Math.max(0, i - 1) * S.SCRAMBLE.DT);
+  if (k === partSel[sel]) cutAt(i * S.SCRAMBLE.DT); else selectPart(k);
+}
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (cutDrag) {
+    const i = ribbonFrameAt(e.clientX, e.clientY, 1e5);
+    if (i != null) { moveCut(cutDrag.k, i * S.SCRAMBLE.DT); scrub = { i: S.stepOf(cmds[sel][cutDrag.k].t) }; }
+    return;
+  }
+  if (orbitDrag && Math.hypot(e.clientX - orbitDrag.x0, e.clientY - orbitDrag.y0) >= 5) { scrub = null; return; }
+  const i = ribbonFrameAt(e.clientX, e.clientY); scrub = i == null ? null : { i };
+  renderer.domElement.style.cursor = cutMarkAt(e.clientX, e.clientY) ? 'ew-resize' : scrub ? 'crosshair' : '';
+});
+// cut markers on the ribbon (yellow = the start of the part you're editing) and the scrub time label
+function drawCutMarks() {
+  const p = phase === 'planning' && !gameOver && plan ? cmds[sel] : null;
+  for (const id of Object.keys(markers)) if (id.startsWith('cut') && (!p || +id.slice(3) >= p.length)) hideMarker(id);
+  if (p) for (let k = 1; k < p.length; k++) marker('cut' + k, 'you cutmk', `<span style="color:${partSel[sel] === k ? '#ffd84a' : '#cfe6ff'}">&#9670;</span>`, v(plan.ghost[S.stepOf(p[k].t)].pos));
+  // the AI's cuts (flight controller), on your target's ribbon: where its orders change during the turn
+  const tg = p && targetShip(), ao = tg && aiPlan?.turn === turn ? aiPlan.cmds[tg.id] : null, tp = tg && projs[tg.id];
+  for (const id of Object.keys(markers)) if (id.startsWith('fcut') && (!Array.isArray(ao) || +id.slice(4) >= ao.length)) hideMarker(id);
+  if (Array.isArray(ao) && tp) for (let k = 1; k < ao.length; k++) marker('fcut' + k, 'foe cutmk', '<span style="opacity:.7;font-size:9px">&#9670;</span>', v(tp[Math.min(S.stepOf(ao[k].t), tp.length - 1)].pos));
+  if (p && scrub) marker('scrub', 'you scrubmk', `${(scrub.i * S.SCRAMBLE.DT).toFixed(1)} s`, v(plan.ghost[clamp(scrub.i, 0, plan.ghost.length - 1)].pos)); else hideMarker('scrub');
+}
+// the turn bar: 0 to 2.3 s above the cockpit, parts as blocks (bright = the one you're editing), cuts as handles
+const tbTrack = document.getElementById('tbTrack');
+function renderTurnBar() {
+  const p = phase === 'planning' && !gameOver ? cmds[sel] : null;
+  document.getElementById('turnbar').style.display = p ? '' : 'none'; if (!p) return;
+  const sp = partSel[sel] ?? 0, pct = (t) => `${(100 * t / TURN_T).toFixed(3)}%`;
+  let h = p.map((x, k) => `<div class="tbPart${k === sp ? ' on' : ''}" style="left:${pct(x.t)};width:${pct((p[k + 1]?.t ?? TURN_T) - x.t)}"></div>`).join('');
+  h += p.slice(1).map((x, j) => `<div class="tbCut${j + 1 === sp ? ' on' : ''}" data-k="${j + 1}" style="left:${pct(x.t)}" title="cut at ${x.t.toFixed(1)} s: drag to move, right-click to remove"></div>`).join('');
+  if (scrub) h += `<div class="tbScrub" style="left:${pct(scrub.i * S.SCRAMBLE.DT)}"></div>`;
+  h += `<div class="tbLbl">${scrub ? (scrub.i * S.SCRAMBLE.DT).toFixed(1) + ' s &middot; ' : ''}part ${sp + 1} of ${p.length}</div>`;
+  if (h !== tbTrack._h) { tbTrack.innerHTML = h; tbTrack._h = h; }
+}
+const tbFrame = (e) => { const r = tbTrack.getBoundingClientRect(); return Math.round(clamp((e.clientX - r.left) / r.width, 0, 1) * S.FRAMES_PER_TURN); };
+let tbDrag = null;
+tbTrack.addEventListener('pointerdown', (e) => {
+  e.stopPropagation(); if (phase !== 'planning' || gameOver) return;
+  const k = +(e.target.dataset?.k ?? 0);
+  if (k && e.button === 2) { removeCut(k); return; }
+  if (k && e.button === 0) { tbDrag = { k }; tbTrack.setPointerCapture(e.pointerId); return; }
+  if (e.button === 0) clickTurnAt(tbFrame(e));
+});
+tbTrack.addEventListener('pointermove', (e) => {
+  if (tbDrag) moveCut(tbDrag.k, tbFrame(e) * S.SCRAMBLE.DT);
+  scrub = { i: tbDrag ? S.stepOf(cmds[sel][tbDrag.k].t) : tbFrame(e) };
+});
+tbTrack.addEventListener('pointerup', () => { tbDrag = null; });
+tbTrack.addEventListener('pointerleave', () => { if (!tbDrag) scrub = null; });
+tbTrack.addEventListener('contextmenu', (e) => e.preventDefault());
+
 renderer.domElement.addEventListener('wheel', (e) => { e.preventDefault(); const o = activeOrbit(); o.dist = clamp(o.dist * Math.exp(e.deltaY * 0.0012), 22, 2500); }, { passive: false });
 
 function updateCamera(dt, a, b) {
@@ -1091,6 +1217,7 @@ addEventListener('keydown', (e) => {
   else if (k === 'b') toggleBrake();
   else if (k === 'z' && phase === 'planning') zeroThrottles();
   else if (k === 'r') replayLast();
+  else if ((k === 'delete' || k === 'backspace') && phase === 'planning') removeCut(partSel[sel]); // remove the cut that starts the part you're editing
   else if (k === 'h') document.getElementById('help').classList.toggle('hide');
   else if ('wasdqe'.includes(k) && k.length === 1) {
     if (!e.repeat && phase === 'planning') { // a tap always moves one step, even if released before the next frame
@@ -1133,13 +1260,17 @@ function frame(now) {
     if (i0 >= hist.length - 1) endReplay();
   } else if (plan) {
     // moving ghost loops along the selected ship's planned path (Scramble EnableMovingGhost)
-    const n = plan.ghost.length, u = ((clockT / S.SCRAMBLE.TURN_SIM_TIME) % 1 + 1) % 1, i = clamp(Math.floor(u * (n - 1)), 0, n - 1);
+    // while you hover the ribbon or the turn bar (scrub) it stops there instead
+    const n = plan.ghost.length, u = ((clockT / S.SCRAMBLE.TURN_SIM_TIME) % 1 + 1) % 1, i = scrub ? clamp(scrub.i, 0, n - 1) : clamp(Math.floor(u * (n - 1)), 0, n - 1);
     placeMesh(youMoving, plan.ghost[i]);
     plan.movingIndex = i;
+    // scrubbing: every ghost (yours and the enemy's) at that moment; otherwise at the end of the turn
+    for (const s of world.ships) { const vw = views[s.id], path = plans[s.id] ?? projs[s.id]; if (path && vw?.ghost.visible) placeMesh(vw.ghost, path[scrub ? Math.min(scrub.i, path.length - 1) : path.length - 1]); }
   }
   states.forEach((st, k) => { if (!views[st.id]) return; setPlumes(views[st.id].mesh, st.hp > 0 ? st.ctl : S.neutralControls(), Math.sin(clockT * 50 + k)); aimTurrets(views[st.id].mesh, st); });
   fx.update(dt);
   applyHeldKeys(dt);
+  drawCutMarks(); renderTurnBar();
   const a = mrA ?? states.find((x) => x.id === sel) ?? null;
   const tgt = targetShip(), b = tgt ? states.find((x) => x.id === tgt.id) : null;
   if (a) updateCamera(dt, a, b);
@@ -1184,4 +1315,4 @@ if (!URLP.get('scenario')) showMenu(); // straight into a match only from a deep
 cam.snapQ = true;
 requestAnimationFrame(frame);
 // debug handle for automated checks
-window.__tf = { get aiPlan() { return aiPlan; }, get lastFoeGap() { return lastFoeGap; }, get projs() { return projs; }, exportMatch, get recorder() { return recorder; }, get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, loadReplayFile, get loadedReplay() { return loadedReplay; }, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };
+window.__tf = { cutAt: (t) => cutAt(t), removeCut: (k) => removeCut(k), moveCut: (k, t) => moveCut(k, t), selectPart: (k) => selectPart(k), get partSel() { return partSel; }, get scrub() { return scrub; }, get aiPlan() { return aiPlan; }, get lastFoeGap() { return lastFoeGap; }, get projs() { return projs; }, exportMatch, get recorder() { return recorder; }, get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, loadReplayFile, get loadedReplay() { return loadedReplay; }, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };

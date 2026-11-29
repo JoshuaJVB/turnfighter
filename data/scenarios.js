@@ -15,6 +15,12 @@ export const SCENARIOS = {
       { side: 'a', role: 'main', types: ['fighterShotgun', 'fighter', 'fighter'] },
       { side: 'b', role: 'main', types: ['fighter', 'fighter', 'fighter'] },
     ],
+    // pilot skill per AI ship (ai_zerog.js ZG overrides). CTRL_CUTS = how many times a turn the pilot may change its
+    // inputs (flight controller, docs/CUTS-PLAN.md): b1 up to 5 cuts, b2 3, b3 1 (user, 2026-11-29: rough tiers, kept
+    // fixed per ship so their results can be compared; b2/b3 swapped so skill descends b1 > b2 > b3)
+    pilots: { b1: { CTRL_CUTS: 5 }, b2: { CTRL_CUTS: 3 }, b3: { CTRL_CUTS: 1 } },
+    // playTypes: { shipId: type } = loadout only when a person plays (main.js); AI-vs-AI tests keep the groups' types.
+    // (b1 had the shotgun briefly on 2026-11-29; the user took it off: all enemy fighters carry guns.)
   },
   intercept: {
     name: 'Intercept',

@@ -7,7 +7,8 @@
 //   dodges: turns with |strafe| or |vert| >= 0.8, and how many were followed by the opposite sign next turn (a flip)
 //   hits: own fighters' hits by range band (from the turn's start range)
 import fs from 'node:fs';
-import { unpackCmd } from '../matchrec.js';
+import { unpackOrder } from '../matchrec.js';
+import { cmdAt } from '../sim.js';
 
 const args = process.argv.slice(2);
 const team = args.includes('--team') ? args[args.indexOf('--team') + 1] : 'a';
@@ -25,7 +26,7 @@ for (const f of files) {
   for (const t of rec.turns) {
     planS.push(t.planS);
     for (const id of mine) {
-      const st = t.s[id], c = t.cmds[id] && unpackCmd(t.cmds[id]);
+      const st = t.s[id], c = t.cmds[id] && cmdAt(unpackOrder(t.cmds[id]), 1); // cut turns: the first part
       if (!st || !c) continue;
       const enemies = Object.keys(t.s).filter((k) => teamOf[k] !== team);
       const tgtId = t.tgt[id] && t.s[t.tgt[id]] ? t.tgt[id] : enemies.sort((x, y) => len(sub(t.s[x].slice(0, 3), st.slice(0, 3))) - len(sub(t.s[y].slice(0, 3), st.slice(0, 3))))[0];

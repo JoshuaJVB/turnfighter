@@ -26,3 +26,18 @@ Ideas agreed as worth doing, parked until asked for. Newest at the bottom.
   direction; intercept stays within ~1.5 km. The user's 3 exports drifted toward the enemy start and stayed flat.
   User decision: do NOT force fights to stay in the arena; objectives are the way to anchor fights, later. Next: collect
   exports on Asteroid fields, re-run fight_flow on them, then tune where fields go (by when the fight reaches them).
+  First export on fields (2026-11-29, `checks/rock_fight.mjs`): 8 turns, all inside the thin part of the middle area,
+  0 rock hits, 0 line-of-sight blocks; outer areas never reached.
+- **Drifting / tumbling rocks** (maps step 2, discussed 2026-11-29). Rocks that move and spin; no gravity wells or
+  slingshots (user: "we're like 1-2 man fighter jets").
+- **Fields as soft cover** (maps step 3, discussed 2026-11-29). Shots passing through a field get knocked off course,
+  so a field is cover you can fight from rather than a wall.
+- **Cheaper low-speed rock bumps.** Rock damage is 1 + impact speed / 30, so even a 10 m/s scrape costs 1.3 of 3 hp.
+  A slow, careful bump could cost little or nothing; goes with the "too fast" item above.
+- **Coast warning.** Warn the player when coasting through next turn on the current plan would hit a rock (the AI
+  already checks this, `COAST_LOOK` in ai_zerog.js); same information for player and AI.
+- **Map objectives.** The user's end goal for maps; also the way to keep fights anchored (user 2026-11-29: do not force
+  fights to stay in the arena). Structures and larger ships to attack are the long-term version.
+- **Bombers aren't working well** (user, 2026-11-29). Needs a look before they can anchor objectives.
+- **AI in rocks:** willingness to fight amid rocks, and map measurements for Intercept and Escort.
+- **Small fix:** the bombers log line says "1 shell/s" but the rate is 0.5 (unverified).

@@ -43,7 +43,8 @@ function emptyMetrics() {
     rangeSum: 0, rangeN: 0, rockImpacts: 0, joustKills: 0, predErrSum: 0, predErrN: 0, modes: {}, focusSum: 0, focusN: 0, hitRanges: [] };
 }
 
-export function runMatch({ scenario, seed, rocks = true, map, approach = 'random', distance = 'medium', planners, maxTurns = 45, onTurn }) {
+export function runMatch({ scenario, seed, rocks = true, map, approach = 'random', distance = 'medium', planners, maxTurns = 45, onTurn, pilots = false }) {
+  // pilots: give AI ships the scenario's per-ship pilot skill (scenario.pilots); off by default so harness A/B runs stay as before
   const m = buildMatch(scenario, { approach, distance, seed, rocks, map });
   S.setRocks(m.rocks);
   let world = { ships: m.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase() })), bullets: [] };
@@ -59,7 +60,7 @@ export function runMatch({ scenario, seed, rocks = true, map, approach = 'random
     for (const me of live('a').concat(live('b'))) {
       const foe = me.team === 'a' ? 'b' : 'a';
       const r = planners[me.team](me, live(foe), live(me.team).filter((f) => f.id !== me.id), last,
-        { targetId: targets[me.id], exit: exits[me.id], rngKey: `${seed}:${turn}:${me.id}`, mem: (mem[me.id] ??= {}), sideMem: (mem['side:' + me.team] ??= {}) });
+        { targetId: targets[me.id], exit: exits[me.id], rngKey: `${seed}:${turn}:${me.id}`, mem: (mem[me.id] ??= {}), sideMem: (mem['side:' + me.team] ??= {}), zg: pilots ? scenario.pilots?.[me.id] : undefined });
       cmds[me.id] = r.cmd; targets[me.id] = r.targetId;
       if (r.mode) M[me.team].modes[r.mode] = (M[me.team].modes[r.mode] ?? 0) + 1;
     }
@@ -77,7 +78,7 @@ export function runMatch({ scenario, seed, rocks = true, map, approach = 'random
     measureTurn(M, out, team, turn, scBefore, assumedEnd);
     onTurn?.(out, turn); // extra measurements (checks/map_stats.mjs)
     world = out.world;
-    Object.assign(last, cmds);
+    for (const [id, o] of Object.entries(cmds)) last[id] = S.lastCmd(o); // a multi-part order repeats its last part
     for (const sh of [...world.ships]) {
       if (sh.hp > 0 && exits[sh.id] && S.len(S.sub(sh.pos, exits[sh.id])) <= ESCAPE_RADIUS) { escaped.push(sh); world.ships = world.ships.filter((x) => x.id !== sh.id); }
     }

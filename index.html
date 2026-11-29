@@ -59,6 +59,17 @@
   .ctl .lbl { font-size:10px; letter-spacing:1px; color:#8394a8; text-transform:uppercase; }
   .ctl .val { font:12px Consolas,monospace; color:#fff; min-width:44px; text-align:center; }
   .sep { width:1px; background:var(--line); margin:0 2px; }
+  /* turn bar (turn cuts): 0-2.3 s, parts as blocks, cuts as handles */
+  #turnbar { position:absolute; left:12px; right:12px; top:-28px; height:18px; }
+  #tbTrack { position:relative; height:100%; background:#0b131c; border:1px solid var(--line); border-radius:4px; cursor:crosshair; }
+  .tbPart { position:absolute; top:0; bottom:0; background:#1a3047; box-shadow:inset -1px 0 #0b131c; }
+  .tbPart.on { background:#2d6496; }
+  .tbCut { position:absolute; top:-4px; bottom:-4px; width:6px; margin-left:-3px; background:#cfe6ff; border-radius:2px; cursor:ew-resize; }
+  .tbCut.on { background:#ffd84a; }
+  .tbScrub { position:absolute; top:-5px; bottom:-5px; width:1px; background:#fff; pointer-events:none; }
+  .tbLbl { position:absolute; right:6px; top:1px; font:11px Consolas,monospace; color:#9aabbf; pointer-events:none; }
+  .mk.cutmk { font-size:13px; }
+  .mk.scrubmk { font:12px Consolas,monospace; color:#fff; margin-top:-18px; }
 
   /* sliding throttle: slot + T handle */
   .throttle { position:relative; width:46px; height:150px; cursor:ns-resize; touch-action:none; }
@@ -150,7 +161,7 @@
 <div id="help">
   <b style="color:#fff">How a turn works</b><br>
   Set your controls; the blue ribbon is exactly where they take you over the next <b>2.3 s</b>.
-  The controls hold for the whole turn. Commit, both ships fly it at once, then you plan again.<br><br>
+  The controls hold for the whole turn, unless you cut it: hover your ribbon (or the bar above the controls) to see every ship at that moment, click to cut there and set new controls for the rest. Click another part to edit it; drag a &#9670; to move a cut; right-click it or <kbd>Del</kbd> to remove it. Commit, both ships fly it at once, then you plan again.<br><br>
   <b style="color:#fff">Squadron:</b> <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> / <kbd>Tab</kbd> / click a ship to give it orders. Click an enemy (or <kbd>F</kbd> = enemy nearest screen centre) to make it that ship's target. Set every ship, then commit once.<br><br><kbd>Space</kbd> commit turn (all ships) &nbsp; <kbd>G</kbd> guns<br>
   <kbd>V</kbd> camera on ghost / ship<br>
   <kbd>C</kbd> camera follows ship rotation on / off (off by default) &nbsp; <kbd>T</kbd> look at enemy<br>
@@ -168,6 +179,7 @@
   <span id="mrInfo"></span><button id="mrPrev" title="Follow previous ship ([ or Shift+Tab)">◀ ship</button><button id="mrNext" title="Follow next ship (] or Tab)">ship ▶</button><button id="mrExit">Exit replay</button></div>
 
 <div id="cockpit">
+  <div id="turnbar"><div id="tbTrack"></div></div>
   <div class="ctl"><div class="lbl">Main</div><div class="throttle main" id="thrMain"></div><div class="val" id="vMain"></div></div>
   <div class="ctl"><div class="lbl">Retro</div><div class="throttle retro" id="thrRetro"></div><div class="val" id="vRetro"></div></div>
   <div class="sep"></div>
@@ -190,7 +202,7 @@
   // Our own modules get a fresh ?v= on every page load, so a browser can never mix a new main.js with an old
   // sim.js after an update (GitHub Pages caches files for 10 minutes). three.js and the models still cache.
   (function () {
-    var v = Date.now(), own = ['main', 'sim', 'ai', 'spawn', 'objectives', 'fx', 'data/ships', 'data/weapons', 'data/scenarios'];
+    var v = Date.now(), own = ['main', 'sim', 'ai', 'ai_zerog', 'spawn', 'objectives', 'fx', 'matchrec', 'replay', 'tuning', 'data/ships', 'data/weapons', 'data/scenarios', 'data/maps']; // every module main.js loads: node checks/cache_list_check.mjs
     var map = { imports: { three: './vendor/three.module.js', 'three/addons/': './vendor/jsm/' } };
     own.forEach(function (m) { map.imports['./' + m + '.js'] = './' + m + '.js?v=' + v; });
     document.write('<script type="importmap">' + JSON.stringify(map) + '<\/script>');

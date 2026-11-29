@@ -227,11 +227,23 @@ export function step(s, cmd, dt = SCRAMBLE.DT) {
   return { t: s.t + dt, pos: p2, vel: v2, q, ctl, hp, wt: timers(s), ta: turretAngles(s), sc: s.sc ?? 0, type: s.type, id: s.id, team: s.team, name: s.name, acc, w, rockHit };
 }
 
-// Predict `frames` states holding `cmd`. states[0] is the input state (like Scramble).
-export function predict(s, cmd, frames = FRAMES_PER_TURN + 1) {
+// Turn orders (docs/CUTS-PLAN.md, 2026-11-29). An order is either ONE input set held for the whole turn, or a list of
+// parts [{ t, cmd }, ...]: sorted by t, the first at t = 0, t in seconds (whole sim steps; the UI snaps to 0.1 s).
+// Step i (1-based) runs from time (i - 1) * DT and uses the last part whose t has been reached. Past the end of the
+// turn (longer predictions) the last part keeps going: "repeat the last part".
+export const stepOf = (t) => Math.round(t / SCRAMBLE.DT);
+export function cmdAt(order, i) {
+  if (!Array.isArray(order)) return order;
+  let c = order[0].cmd;
+  for (let k = 1; k < order.length && stepOf(order[k].t) <= i - 1; k++) c = order[k].cmd;
+  return c;
+}
+export const lastCmd = (order) => (Array.isArray(order) ? order[order.length - 1].cmd : order);
+// Predict `frames` states flying `order` (one input set or a list of parts). states[0] is the input state (like Scramble).
+export function predict(s, order, frames = FRAMES_PER_TURN + 1) {
   const out = [cloneShip(s)];
   let cur = s;
-  for (let i = 1; i < frames; i++) { cur = step(cur, cmd); out.push(cur); }
+  for (let i = 1; i < frames; i++) { cur = step(cur, cmdAt(order, i)); out.push(cur); }
   return out;
 }
 
@@ -300,7 +312,7 @@ function turretAzEl(s, mount, point) {
 const weaponReach = (w) => w.speed * w.life;
 
 // ---------- turn resolution ----------
-// Runs every ship through one turn with all weapons. world = { ships: [...], bullets: [] }, cmds = { [shipId]: controls }.
+// Runs every ship through one turn with all weapons. world = { ships: [...], bullets: [] }, cmds = { [shipId]: order } (one input set or a list of parts, see cmdAt).
 // No friendly fire. Returns per-frame history for replay plus events (hits, flak bursts).
 // Fixed mounts fire on the ship's trigger. Turrets work like Scramble's (Turret.cs): each picks the nearest live
 // enemy, slews toward where it IS (no lead) at its own rates inside its arcs, and fires while its aim error is
@@ -313,7 +325,7 @@ export function resolveTurn(world, cmds) {
   const dt = SCRAMBLE.DT;
   for (let i = 1; i <= FRAMES_PER_TURN; i++) {
     const next = ships.map((s) => {
-      const c = s.hp > 0 ? (cmds[s.id] ?? neutralControls()) : neutralControls();
+      const c = s.hp > 0 ? (cmdAt(cmds[s.id], i) ?? neutralControls()) : neutralControls();
       const n = step(s, c); if (s.hp <= 0) n.hp = 0;
       if (n.rockHit && s.hp > 0) events.push({ frame: i, type: 'rock', on: s.id, damage: n.rockHit.damage, pos: n.rockHit.pos });
       defOf(s).mounts.forEach((mount, k) => {
