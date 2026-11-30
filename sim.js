@@ -409,13 +409,18 @@ function fireRound(s, mount, w, pos, dir, bullets, targetRange = null) {
     // fuseMode 'range': the turret sets the shell to burst at the target's distance when fired (time fuse);
     // the proximity fuse still works too. Default: proximity only.
     const burstAge = w.fuseMode === 'range' && targetRange != null ? targetRange / w.speed : null;
-    bullets.push({ ...base, kind: 'flak', fuse: w.fuse, blast: w.blast, damage: w.damage, burstAge, pos: [...pos], vel: add(s.vel, scl(d, w.speed)) });
+    bullets.push({ ...base, kind: 'flak', fuse: w.fuse, blast: w.blast, core: w.core, damage: w.damage, burstAge, pos: [...pos], vel: add(s.vel, scl(d, w.speed)) });
   } else {
     bullets.push({ ...base, kind: 'gun', damage: w.damage, pos: [...pos], vel: add(s.vel, scl(dir, w.speed)) });
   }
 }
 // Flak damage falls off linearly from full at the burst to zero at the blast radius.
-export function flakDamage(w, dist) { return dist >= w.blast ? 0 : w.damage * (1 - dist / w.blast); }
+// Flak damage by distance from the burst: full `damage` inside `core` (default 0: the old pure falloff), then falling
+// linearly to 0 at `blast` (user 2026-11-30: near bursts chipped 0.03-0.2, "we made the flak useless").
+export function flakDamage(w, dist) {
+  const core = w.core ?? 0;
+  return dist >= w.blast ? 0 : dist <= core ? w.damage : w.damage * (w.blast - dist) / (w.blast - core);
+}
 function flakBurst(b, ships, frame, events) {
   const hits = [];
   for (const t of ships) {

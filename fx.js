@@ -2,6 +2,7 @@
 // flak "Slug Tracer" capsule, and the "Flak Burst" explosion + fire flipbooks, 8x8 frames each).
 // Pure presentation: nothing here touches the simulation.
 import * as THREE from 'three';
+import { WEAPONS } from './data/weapons.js';
 
 const loader = new THREE.TextureLoader();
 const tex = (f) => { const t = loader.load(`fx/${f}`); t.colorSpace = THREE.SRGBColorSpace; return t; };
@@ -90,10 +91,13 @@ export function createFx(scene, camera) {
     return { lines, parts, life, age: 0, len, sparks: true };
   }
   function burst(pos) { // NFC "Flak Burst": fire flash, explosion + smoke flipbook, trailing sparks
-    const p = new THREE.Vector3(...pos);
-    const fire = flipbook(TEX.fire, 34, 0.55, 0xffc27a, 0.6, 1.3); fire.sp.position.copy(p); live.push(fire);
-    const boom = flipbook(TEX.explosion, 46, 1.6, 0xc9b8a8, 0.5, 1.6, 0.85, THREE.NormalBlending); boom.sp.position.copy(p); live.push(boom);
-    live.push(sparks(pos, 46, 140, 1.3, 0xffb055, 0.06));
+    // Sized from the flak's real damage radii (user 2026-11-30: bursts drawn for the old 60 m blast made 30-70 m near
+    // misses look like hits): the fire flash grows to the full-damage core, the smoke cloud to the blast radius, and
+    // the sparks stop about at the blast radius (drag 1.8/s for 1.3 s: travel ~0.5 x speed; fastest spark 1.2 x speed).
+    const p = new THREE.Vector3(...pos), R = WEAPONS.flak.blast, C = WEAPONS.flak.core || 0.4 * R;
+    const fire = flipbook(TEX.fire, 2 * C / 1.3, 0.55, 0xffc27a, 0.6, 1.3); fire.sp.position.copy(p); live.push(fire);
+    const boom = flipbook(TEX.explosion, 2 * R / 1.6, 1.6, 0xc9b8a8, 0.5, 1.6, 0.85, THREE.NormalBlending); boom.sp.position.copy(p); live.push(boom);
+    live.push(sparks(pos, 46, R / 0.6, 1.3, 0xffb055, 0.06));
   }
   function hit(pos) { // rounds striking a hull: a small hot flash and a spray of sparks
     const fire = flipbook(TEX.fire, 9, 0.3, 0xffe2b0, 0.6, 1.2); fire.sp.position.set(...pos); live.push(fire);

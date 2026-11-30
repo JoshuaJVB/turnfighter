@@ -76,7 +76,7 @@ export function runMatch({ scenario, seed, rocks = true, map, approach = 'random
     const scBefore = Object.fromEntries(world.ships.map((s) => [s.id, s.sc ?? 0]));
     const out = S.resolveTurn(world, cmds);
     measureTurn(M, out, team, turn, scBefore, assumedEnd);
-    onTurn?.(out, turn); // extra measurements (checks/map_stats.mjs)
+    onTurn?.(out, turn, { world, cmds }); // extra measurements (checks/map_stats.mjs); world = this turn's start
     world = out.world;
     for (const [id, o] of Object.entries(cmds)) last[id] = S.lastCmd(o); // a multi-part order repeats its last part
     for (const sh of [...world.ships]) {
