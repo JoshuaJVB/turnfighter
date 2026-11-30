@@ -560,7 +560,7 @@ const gunsOff = (o) => (Array.isArray(o) ? o.map((p) => ({ t: p.t, cmd: { ...p.c
 function runPreview() {
   if (phase !== 'planning' || gameOver || !world || !plans[sel]) { preview = null; drawPreview(dangerShown); return; }
   const t0 = performance.now(), c = {};
-  for (const s of mine()) c[s.id] = orderOf(s.id);
+  for (const s of mine()) c[s.id] = orderFor(s.id);
   for (const [id, o] of Object.entries(aiPlan?.turn === turn ? aiPlan.cmds : {})) c[id] = gunsOff(o);
   const r = S.resolveTurn(world, c), DT = S.SCRAMBLE.DT, me = plans[sel];
   const seen = new Map(); // bid -> { f0, from, f1, to, kind, team }
@@ -582,7 +582,7 @@ function runPreview() {
   const TT = (me.length - 1) * DT, flying = new Set(r.world.bullets.filter((b) => b.kind === 'flak' && b.team !== 'a').map((b) => b.bid));
   if (flying.size) {
     const c2 = {};
-    for (const [id, o] of Object.entries(c)) c2[id] = { ...S.lastCmd(o) };
+    for (const [id, o] of Object.entries(c)) { c2[id] = { ...S.lastCmd(o) }; delete c2[id].fw; } // this turn's fire window means nothing next turn
     const r2 = S.resolveTurn(r.world, c2), me2 = r2.hist.map((h) => h.ships.find((x) => x.id === sel)?.pos);
     for (const e of r2.events) {
       if (e.type !== 'burst' || !flying.has(e.bid) || !me2[e.frame]) continue;
@@ -803,6 +803,7 @@ function newGame() {
   document.getElementById('banner').style.display = 'none';
   select(mine()[0]?.id, true);
   placeShips(world.ships);
+  undoReset(); for (const k in fireWins) delete fireWins[k];
 }
 function select(id, snap = false) {
   const s = shipById(id); if (!s || !commandable(s) || s.hp <= 0) return;
@@ -814,6 +815,37 @@ function select(id, snap = false) {
 // the start of the turn, snapped to 0.1 s; the cockpit edits ONE part (partSel). One part = exactly the old single order.
 const CUT_SNAP = 0.1, TURN_T = S.SCRAMBLE.TURN_SIM_TIME;
 const orderOf = (id) => (cmds[id].length === 1 ? cmds[id][0].cmd : cmds[id]);
+// ---- fire mode (user 2026-11-30): a toggle switch per ship. FREE = the trigger fires the whole part, or only inside
+// brackets you drag on the FIRE strip under the turn bar. SMART = fires only at moments the scope says a round hits
+// (inside the red ring: the green track). Both become a fire window on the order (sim.js inFireWindow), so the turn,
+// the previews and the replay file all agree; the trigger still has to be pulled. Brackets clear every turn.
+const fireMode = {}, fireWins = {}; // fireWins[id] = [[t0, t1], ...] seconds, FREE only
+const modeOf = (id) => fireMode[id] ?? 'smart'; // SMART by default (user 2026-11-30)
+// SMART fires when a round would pass CLOSE, not only on a sure hit (user 2026-11-30: "only shoot when shots might be
+// *close*"): the miss angle is inside CLOSE_X target sizes plus the weapon's spread cone. That ring is drawn dashed on
+// the scope. CLOSE_X is a first guess, to tune by playing.
+const SMART_FIRE = { CLOSE_X: 3 };
+const smartDeg = (o, cone) => SMART_FIRE.CLOSE_X * o.r + cone; // radius of the SMART ring at that moment, degrees
+const hitCache = new Map();
+function hitFrames(id) { // sim steps where a round fired then would hit this ship's target (its known path)
+  const me = shipById(id), tgt = targetShip(id), path = plans[id], foe = tgt ? projs[tgt.id] : null;
+  if (!me || !tgt || !path || !foe) return [];
+  const key = `${turn}|${tgt.id}|${JSON.stringify(cmds[id])}`, c = hitCache.get(id);
+  if (c?.key === key) return c.f;
+  const mount = S.defOf(me).mounts.find((x) => x.type === 'fixed'), cone = mount ? S.WEAPONS[mount.weapon].cone ?? 0 : 0, f = [];
+  for (let i = 1; i < path.length; i++) { const o = noseVsLead(path, foe, i, me, tgt); if (o && Math.hypot(o.x, o.y) <= smartDeg(o, cone)) f.push(i); }
+  hitCache.set(id, { key, f }); return f;
+}
+const runsOf = (frames) => { const out = []; for (const i of frames) { const r = out[out.length - 1]; if (r && i === r[1] + 1) r[1] = i; else out.push([i, i]); } return out; };
+function fireWindow(id) { // null = whole turn
+  if (modeOf(id) === 'smart') return runsOf(hitFrames(id));
+  const w = fireWins[id]; if (!w?.length) return null;
+  return w.map(([a, b]) => [S.stepOf(a) + 1, S.stepOf(b)]).filter(([a, b]) => b >= a);
+}
+function orderFor(id) { // the order as the sim gets it: orderOf + the fire window on every part
+  const fw = fireWindow(id), add = (c) => (fw ? { ...c, fw } : { ...c });
+  return cmds[id].length === 1 ? add(cmds[id][0].cmd) : cmds[id].map((x) => ({ t: x.t, cmd: add(x.cmd) }));
+}
 const partAt = (parts, t) => { let k = 0; while (k + 1 < parts.length && parts[k + 1].t <= t + 1e-9) k++; return k; };
 const snapT = (t, lo, hi) => +clamp(Math.round(t / CUT_SNAP) * CUT_SNAP, lo, hi).toFixed(1);
 function selectPart(k) {
@@ -869,7 +901,175 @@ function recomputePlan() {
   const rk = ghost.findIndex((st) => st.rockHit);
   const rockHit = rk > 0 ? { frame: rk, ...ghost[rk].rockHit } : null;
   plan = { ghost, foeProj, g, fg, winStart, winEnd, minErr, rockHit, movingIndex: plan?.movingIndex ?? 0 };
+  computeAim();
   drawPlans();
+}
+// Aim scope (user 2026-11-29: "in 3d space it can be kind of hard to figure out the aim"). A console MFD centred on the
+// lead point (where your rounds meet the target): your nose's track over the turn, in your ship's own axes (up = pitch
+// up, right = yaw right), so a miss reads as "a bit high and left". The circle is the target's real hit sphere at that
+// range (atan(hit radius / range)), the green part of the track is where a round fired then would hit. The cue re-flies
+// your plan with ONE more tap of pitch and of yaw on the part you're editing and solves how many taps close the gap.
+function noseVsLead(path, foe, f, me = selShip(), tgt = targetShip()) {
+  // a round fired at frame f flies straight from the muzzle (as the sim fires it, the could-shoot lines match it to 0 m)
+  // against the target's KNOWN path (the AI commits first); past the turn's end the target is extrapolated in a straight
+  // line. Closest approach is solved inside each step (rounds cover ~20 m a step). The miss is put in the shooter's own
+  // axes at the moment of firing (right = yaw, up = pitch) as an angle at that range: where the nose was, relative to
+  // where it had to be. (First version used the lead point, which assumes the target flies straight: wrong vs a
+  // manoeuvring AI - a "hit" on the scope missed in the real turn.)
+  const m = S.defOf(me).mounts.find((x) => x.type === 'fixed'); if (!m) return null;
+  const w = S.WEAPONS[m.weapon], DT = S.SCRAMBLE.DT, g = path[f], N = foe.length - 1, last = foe[N];
+  const p0 = S.add(g.pos, S.qrot(g.q, m.at)), vel = S.add(g.vel, S.scl(S.fwdOf(g.q), w.speed));
+  const tp = (j) => (j <= N ? foe[j].pos : S.add(last.pos, S.scl(last.vel, (j - N) * DT)));
+  const rp = (j) => S.add(p0, S.scl(vel, (j - f) * DT));
+  let best = null;
+  for (let j = f, jMax = f + Math.ceil(w.life / DT); j < jMax; j++) {
+    const a0 = S.sub(rp(j), tp(j)), d = S.sub(S.sub(rp(j + 1), tp(j + 1)), a0), dd = S.dot(d, d);
+    const u = dd > 0 ? clamp(-S.dot(a0, d) / dd, 0, 1) : 0, mv = S.add(a0, S.scl(d, u)), L = S.len(mv);
+    if (!best || L < best.L) best = { L, mv, j: j + u };
+    else if (L > best.L + 300) break; // past the closest pass
+  }
+  const range = S.len(S.scl(vel, (best.j - f) * DT)) || 1, r2d = 180 / Math.PI;
+  const right = S.qrot(g.q, [1, 0, 0]), up = S.qrot(g.q, [0, 1, 0]);
+  const rel = S.sub(foe[Math.min(f, N)].pos, g.pos), fw = S.fwdOf(g.q), along = S.dot(rel, fw);
+  return { x: Math.atan2(S.dot(best.mv, right), range) * r2d, y: Math.atan2(S.dot(best.mv, up), range) * r2d, r: Math.atan(S.defOf(tgt).hitRadius / range) * r2d, range, missM: best.L,
+    tx: Math.atan2(S.dot(rel, right), along) * r2d, ty: Math.atan2(S.dot(rel, up), along) * r2d, tBehind: along <= 0 };
+}
+let aim = null;
+function computeAim() {
+  aim = null;
+  if (!plan?.foeProj || !targetShip() || targetShip().hp <= 0) return;
+  const pts = [];
+  for (let i = 0; i < plan.ghost.length; i++) { const o = noseVsLead(plan.ghost, plan.foeProj, i); if (o) pts.push({ i, ...o, d: Math.hypot(o.x, o.y), hit: o.missM <= S.defOf(targetShip()).hitRadius }); }
+  if (!pts.length) { aim = { pts, out: true }; return; }
+  // trigger moments: the sim's own fire timer (sim.js: tick down, fire at 0, reset to 1 / rate), as the could-shoot
+  // lines do. A round only leaves the barrel then, so those are the moments that count (a shotgun fires every 0.67 s;
+  // a green stretch of track between two pulls hits nothing). Guns off all turn: shown as if they were on.
+  const parts = cmds[sel], k = partSel[sel] ?? 0, me = selShip(), D = S.defOf(me), mk = D.mounts.findIndex((m) => m.type === 'fixed');
+  const fires = [], gunsOff = !parts.some((p) => p.cmd.fire);
+  if (mk >= 0) {
+    const w = S.WEAPONS[D.mounts[mk].weapon], order = orderFor(sel); let wt = me.wt?.[mk] ?? 0;
+    for (let f = 1; f < plan.ghost.length; f++) { wt = Math.max(0, wt - S.SCRAMBLE.DT); const oc = S.cmdAt(order, f); if ((gunsOff || oc.fire) && (!oc.fw || S.inFireWindow(oc.fw, f)) && wt <= 0) { const o = pts.find((p) => p.i === f); if (o) fires.push(o); wt = 1 / w.rate; } }
+  }
+  const cone = mk >= 0 ? S.WEAPONS[D.mounts[mk].weapon].cone ?? 0 : 0;
+  // the cue solves for the best trigger moment your inputs can still change (0.4 s or more into the part you're editing;
+  // at the very start the nose is where it is)
+  const pool = fires.length ? fires : pts, reach = pool.filter((p) => p.i * S.SCRAMBLE.DT >= parts[k].t + 0.4);
+  const best = (reach.length ? reach : pool).reduce((a, b) => (b.missM < a.missM ? b : a));
+  // the cue: effect of one tap on the part you're editing, at that frame (re-flown, so cuts and roll count)
+  const tapEffect = (key, tap) => {
+    const sgn = parts[k].cmd[key] + tap <= 1 ? 1 : -1, pp = parts.map((p) => ({ t: p.t, cmd: { ...p.cmd } }));
+    pp[k].cmd[key] += sgn * tap;
+    const o = noseVsLead(S.predict(me, pp.length === 1 ? pp[0].cmd : pp), plan.foeProj, best.i);
+    return o ? [(o.x - best.x) * sgn, (o.y - best.y) * sgn] : [0, 0];
+  };
+  const P = tapEffect('pitch', KEY_TAP), Y = tapEffect('yaw', KEY_TAP * YAW_KEY_FACTOR), det = P[0] * Y[1] - P[1] * Y[0];
+  let cue = null;
+  if (Math.abs(det) > 1e-9) { // solve taps: P * a + Y * b = -(best.x, best.y)
+    const a = (-best.x * Y[1] + best.y * Y[0]) / det, b = (-best.y * P[0] + best.x * P[1]) / det;
+    cue = { pitch: a, yaw: b };
+  }
+  aim = { pts, fires, cone, gunsOff, best, cue, lateFrame: parts[k].t > best.i * S.SCRAMBLE.DT };
+}
+// Gun camera (user 2026-11-29: the plot "does not feel intuitive at all ... it just kind of spirals around"). The view
+// down your nose at one moment, the moving ghost's (or the scrub time): crosshair = where the nose points; diamond +
+// circle = where it has to point for a round fired NOW to hit (the target's known path, same maths as before, 10/10
+// against real turns); red triangle = where the target actually is now. Fixed field of view (GCAM.FOV each side), so
+// nothing zooms under you; off-view marks sit on the edge. It loops with the moving ghost; a trigger pull flashes the
+// crosshair (green = that round hits). Press S: the nose comes up, the diamond drops - like any flight game.
+const GCAM = { FOV: 10 };
+// Two aim views, click the MFD to switch GUN CAM <-> SCOPE. First meant as a temporary A/B; the user kept both
+// (2026-11-29, docs/STYLE.md "Open: aiming"): each must be clearly labelled.
+let aimMode = 'scope'; // scope first: the more general view (user 2026-11-30)
+function aimCueHtml() {
+  const b = aim.best, miss = b.hit ? 0 : b.missM - S.defOf(targetShip()).hitRadius, t = (b.i * S.SCRAMBLE.DT).toFixed(1);
+  const hits = aim.fires.filter((o) => o.hit).length;
+  let cue = (aim.fires.length ? `${aim.gunsOff ? 'GUNS OFF · ' : ''}HITS ${hits}/${aim.fires.length} PULLS<br>` : '') + (miss === 0 ? `BEST ${t} s · ON` : `BEST ${t} s · ${miss.toFixed(0)} M OFF`);
+  if (miss > 0 && aim.lateFrame) cue += ' · EDIT AN EARLIER PART';
+  else if (miss > 0 && aim.cue) {
+    const tap = (n, pos, neg) => (Math.abs(n) < 0.05 ? '' : `${n > 0 ? pos : neg}×${Math.abs(n) < 10 ? Math.abs(n).toFixed(1) : Math.round(Math.abs(n))}`);
+    const parts = [tap(aim.cue.pitch, 'S', 'W'), tap(aim.cue.yaw, 'E', 'Q')].filter(Boolean);
+    if (parts.length) cue += `<br><span style="color:#ffd84a">${parts.join(' · ')} TAPS</span>`;
+  }
+  return cue;
+}
+function drawAim() {
+  const svg = document.getElementById('aimSvg'), cueEl = document.getElementById('aimCue'), scaleEl = document.getElementById('aimScale'), nameEl = document.getElementById('aimName');
+  if (!svg) return;
+  if (nameEl) nameEl.textContent = aimMode === 'gcam' ? 'GUN CAM ⇄' : 'SCOPE ⇄';
+  // each view says what it is (user 2026-11-29: "each need to be clearly labeled so that people dont get confused")
+  const subEl = document.getElementById('aimSub');
+  if (subEl) subEl.textContent = aimMode === 'gcam' ? 'Your sight at the best shot · put + on ◇' : 'Your nose path over the turn · click to switch';
+  const show = phase === 'planning' && !gameOver && aim;
+  if (!show || !aim.pts.length) { svg.innerHTML = `<text y="4" text-anchor="middle" font-size="12" fill="#56677c">${!targetShip() ? 'NO TARGET' : show ? 'OUT OF GUN RANGE' : ''}</text>`; cueEl.textContent = ''; scaleEl.textContent = ''; return; }
+  if (aimMode === 'gcam') drawGunCam(svg, scaleEl); else drawScope(svg, scaleEl);
+  cueEl.innerHTML = aimCueHtml();
+  aimTime(plan?.movingIndex ?? 0);
+}
+// Gun camera, FROZEN on the best trigger pull (user: the looping version made fine-tuning harder). The view down your
+// nose at that moment: crosshair = where the nose points; diamond + ring = where it has to point for that round to hit;
+// red triangle = where the target is then. Scrub the turn bar to look at another moment; let go and it returns to the
+// best pull. Fixed field of view. Along the bottom: every trigger pull of the turn (green = hits), the shown one boxed.
+function drawGunCam(svg, scaleEl) {
+  const u = 90 / GCAM.FOV, N = S.FRAMES_PER_TURN;
+  let h = '';
+  for (let d = 2.5; d < GCAM.FOV; d += 2.5) { const q = d * u; h += `<path d="M${q},-3 v6 M${-q},-3 v6 M-3,${q} h6 M-3,${-q} h6" stroke="#2a3646"/>`; }
+  h += `<g id="gcTgt"><path d="M0,-7 L6,4 L-6,4 Z" fill="none" stroke="#FF394B" stroke-width="1.5"/></g>`;
+  h += `<g id="gcAim"><circle id="gcRing" fill="#ffd84a18" stroke="#ffd84a" stroke-width="1.5"/><path d="M0,-6 L6,0 L0,6 L-6,0 Z" fill="none" stroke="#ffd84a" stroke-width="1.5"/></g>`;
+  h += `<g id="gcX" stroke="#c9d6e6" stroke-width="1.5"><line x1="-16" y1="0" x2="-5" y2="0"/><line x1="5" y1="0" x2="16" y2="0"/><line x1="0" y1="-16" x2="0" y2="-5"/><line x1="0" y1="5" x2="0" y2="16"/><circle r="1.5" fill="#c9d6e6" stroke="none"/></g>`;
+  h += `<text id="gcT" x="-94" y="-86" font-size="11" fill="#56677c"></text>`;
+  h += `<line x1="-90" y1="88" x2="90" y2="88" stroke="#1d2938"/>`;
+  for (const o of aim.fires) { const x = -90 + 180 * o.i / N; h += `<rect x="${(x - 2).toFixed(1)}" y="84" width="4" height="8" fill="${o.hit ? '#0cc003' : '#c9d6e6'}"/>`; }
+  h += `<rect id="gcSel" y="81" width="10" height="14" fill="none" stroke="#ffd84a" stroke-width="1.2"/>`;
+  svg.innerHTML = h;
+  scaleEl.textContent = `±${GCAM.FOV}°`;
+}
+function gunCamTime() {
+  const svg = document.getElementById('aimSvg'), tgtEl = svg.querySelector('#gcTgt'), aimEl = svg.querySelector('#gcAim'), ring = svg.querySelector('#gcRing'), xEl = svg.querySelector('#gcX'), tEl = svg.querySelector('#gcT'), selEl = svg.querySelector('#gcSel');
+  if (!aimEl) return;
+  const j = scrub ? clamp(scrub.i, 0, plan.ghost.length - 1) : aim.best.i, o = aim.pts.find((p) => p.i === j), u = 90 / GCAM.FOV;
+  if (aimEl.dataset.j === String(j)) return; // frozen: nothing to redo until the moment changes
+  aimEl.dataset.j = String(j);
+  tEl.textContent = `${scrub ? '' : 'BEST '}${(j * S.SCRAMBLE.DT).toFixed(1)} s`;
+  const place = (el, dx, dy) => { let X = dx * u, Y = -dy * u; const m = Math.max(Math.abs(X), Math.abs(Y)); if (m > 80) { X *= 80 / m; Y *= 80 / m; } el.setAttribute('transform', `translate(${X.toFixed(1)},${Y.toFixed(1)})`); el.style.opacity = m > 80 ? 0.5 : 1; };
+  aimEl.style.display = o ? '' : 'none';
+  if (o) { place(aimEl, -o.x, -o.y); ring.setAttribute('r', Math.max(2, o.r * u).toFixed(1)); }
+  tgtEl.style.display = o && !o.tBehind ? '' : 'none';
+  if (o && !o.tBehind) place(tgtEl, o.tx, o.ty);
+  const pull = aim.fires.find((p) => p.i === j);
+  xEl.setAttribute('stroke', pull ? (pull.hit ? '#0cc003' : '#ffffff') : '#c9d6e6');
+  selEl.setAttribute('x', (-90 + 180 * j / S.FRAMES_PER_TURN - 5).toFixed(1));
+}
+// Scope (the first version, restored for the A/B): your nose's track over the turn around the lead point, in your
+// ship's axes; trigger pulls as diamonds (green = hits); a blue ring follows the moving ghost.
+const SCOPE = { MIN_DEG: 2, MAX_DEG: 25, TICK: 0.5 };
+const scopeDeg = () => clamp(Math.max(1.5 * Math.hypot(aim.best.x, aim.best.y), 1.15 * smartDeg(aim.best, aim.cone)), SCOPE.MIN_DEG, SCOPE.MAX_DEG);
+function drawScope(svg, scaleEl) {
+  const b = aim.best, deg = scopeDeg(), u = 90 / deg;
+  const P = (o) => `${(o.x * u).toFixed(1)},${(-o.y * u).toFixed(1)}`;
+  let h = `<line x1="-100" y1="0" x2="100" y2="0" stroke="#1d2938"/><line x1="0" y1="-100" x2="0" y2="100" stroke="#1d2938"/><circle r="45" fill="none" stroke="#1d2938"/><circle r="90" fill="none" stroke="#1d2938"/>`;
+  h += `<circle r="${(b.r * u).toFixed(1)}" fill="#FF394B22" stroke="#FF394B" stroke-width="1.5"/>`;
+  h += `<circle r="${(smartDeg(b, aim.cone) * u).toFixed(1)}" fill="none" stroke="#FF394B" stroke-width="1" stroke-dasharray="4 3" opacity=".6"/>`; // SMART: fires inside this
+  let seg = [], segHit = null;
+  const flush = () => { if (seg.length > 1) h += `<polyline points="${seg.join(' ')}" fill="none" stroke="${segHit ? '#0cc003' : '#ffb23b'}" stroke-width="${segHit ? 3.5 : 2}"/>`; };
+  for (const o of aim.pts) { const hit = o.hit; if (segHit !== null && hit !== segHit) { const last = seg[seg.length - 1]; flush(); seg = [last]; } segHit = hit; seg.push(P(o)); }
+  flush();
+  const tick = Math.round(SCOPE.TICK / S.SCRAMBLE.DT);
+  for (const o of aim.pts) if (o.i % tick === 0) h += `<circle cx="${(o.x * u).toFixed(1)}" cy="${(-o.y * u).toFixed(1)}" r="2" fill="#ffb23b"/><text x="${(o.x * u + 4).toFixed(1)}" y="${(-o.y * u - 3).toFixed(1)}" font-size="9" fill="#ffb23b">${(o.i * S.SCRAMBLE.DT).toFixed(1)}</text>`;
+  for (const o of aim.fires) { const x = o.x * u, y = -o.y * u, c = o.hit ? '#0cc003' : '#fff'; h += `<path d="M${x.toFixed(1)},${(y - 5).toFixed(1)} l5,5 -5,5 -5,-5 z" fill="${o === b ? c : 'none'}" stroke="${c}" stroke-width="1.5"/>`; }
+  if (!aim.fires.length) h += `<circle cx="${(b.x * u).toFixed(1)}" cy="${(-b.y * u).toFixed(1)}" r="3.5" fill="#fff"/>`;
+  h += `<circle id="aimNow" r="4" fill="none" stroke="#5a9ad8" stroke-width="1.5"/>`;
+  svg.innerHTML = h;
+  scaleEl.textContent = `±${deg.toFixed(deg < 10 ? 1 : 0)}°`;
+}
+function scopeTime(i) {
+  const c = document.getElementById('aimNow'); if (!c) return;
+  const o = aim.pts.find((p) => p.i === i), u = 90 / scopeDeg();
+  c.style.display = o ? '' : 'none'; if (o) { c.setAttribute('cx', (o.x * u).toFixed(1)); c.setAttribute('cy', (-o.y * u).toFixed(1)); }
+}
+// every frame while planning
+function aimTime(i) {
+  if (!aim?.pts.length || !document.getElementById('aimSvg')) return;
+  if (aimMode === 'gcam') gunCamTime(); else scopeTime(i);
 }
 function drawPlans() {
   const tgt = targetShip();
@@ -889,7 +1089,7 @@ function drawPlans() {
   youMoving.visible = coastLine.visible = stickGhost.visible = show && !!plan;
   foeCoastLine.visible = stickFoeGhost.visible = show && !!plan?.fg;
   drawDanger(show);
-  stopInfo = show ? computeStop() : null; drawStop(show);
+  stopInfo = show ? computeStop() : null; drawStop(show); drawAim();
   if (!plan) return;
   setLine(coastLine, [plan.g.pos, S.add(plan.g.pos, S.scl(plan.g.vel, S.SCRAMBLE.TURN_SIM_TIME))]);
   setStick(stickGhost, plan.g.pos);
@@ -899,7 +1099,7 @@ function setPlanVisible(on) {
   if (!on) {
     for (const o of [youMoving, coastLine, foeCoastLine, stickGhost, stickFoeGhost]) o.visible = false;
     for (const vw of Object.values(views)) vw.rib.visible = vw.ghost.visible = false;
-    setFiringAidVisible(false); drawDanger(false); drawStop(false);
+    setFiringAidVisible(false); drawDanger(false); drawStop(false); aim = null; drawAim();
   } else drawPlans();
 }
 function placeShips(ships) {
@@ -938,7 +1138,7 @@ function commitTurn() {
   if (phase !== 'planning' || gameOver) return;
   scrub = null; cutDrag = null; tbDrag = null;
   const turnCmds = {};
-  for (const s of mine()) turnCmds[s.id] = cmds[s.id].length === 1 ? { ...cmds[s.id][0].cmd } : cmds[s.id].map((x) => ({ t: x.t, cmd: { ...x.cmd } }));
+  for (const s of mine()) turnCmds[s.id] = orderFor(s.id);
   planAI();
   const t0 = performance.now();
   for (const [id, c] of Object.entries(aiPlan.cmds)) turnCmds[id] = Array.isArray(c) ? c.map((x) => ({ t: x.t, cmd: { ...x.cmd } })) : { ...c };
@@ -1000,6 +1200,7 @@ function endReplay() {
   if (!selShip() || selShip().hp <= 0) { const m = mine()[0]; if (m) sel = m.id; }
   // next turn starts from the last part's inputs, as one part (the cuts were for that turn)
   for (const s of mine()) if (cmds[s.id] && lastCmds[s.id]) { cmds[s.id] = [{ t: 0, cmd: { ...lastCmds[s.id] } }]; partSel[s.id] = 0; }
+  undoReset(); for (const k in fireWins) delete fireWins[k];
   if (cmds[sel]) cmd = cmds[sel][0].cmd;
   syncControls(); recomputePlan(); setPlanVisible(!gameOver); buildRoster();
 }
@@ -1155,7 +1356,32 @@ function boresightTarget() {
 // ---------------- cockpit controls ----------------
 const listeners = [];
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-function onCmdChanged() { syncControls(); if (phase === 'planning') recomputePlan(); buildRosterSoon(); }
+function onCmdChanged() { if (!undoing) undoTrack(); syncControls(); if (phase === 'planning') recomputePlan(); buildRosterSoon(); }
+// Undo (user 2026-11-29: "tap it a couple of times to try and dial it in and then whoops now the yaw is at 100%").
+// U or the UNDO button takes back your last burst of edits: edits less than UNDO.GAP s apart count as one (a double-tap,
+// a drag, a held key, a few quick taps). Per ship; cuts included; cleared each turn. (Ctrl+Z can't be used: Ctrl is
+// throttle down.)
+const UNDO = { GAP: 0.4, MAX: 60 };
+let undoStack = [], undoLast = {}, undoT = -1e9, undoId = null, undoing = false;
+const snapOrders = (id) => ({ id, parts: cmds[id].map((p) => ({ t: p.t, cmd: { ...p.cmd } })), part: partSel[id] ?? 0 });
+function undoTrack() {
+  if (phase !== 'planning' || !cmds?.[sel]) return;
+  const now = performance.now() / 1000, cur = snapOrders(sel), prev = undoLast[sel];
+  if (prev && (now - undoT > UNDO.GAP || undoId !== sel) && JSON.stringify(prev.parts) !== JSON.stringify(cur.parts)) {
+    undoStack.push(prev); if (undoStack.length > UNDO.MAX) undoStack.shift();
+  }
+  if (!prev || JSON.stringify(prev.parts) !== JSON.stringify(cur.parts)) { undoLast[sel] = cur; undoT = now; undoId = sel; }
+}
+function undoReset() { undoStack = []; undoLast = {}; undoT = -1e9; undoId = null; for (const s of mine()) if (cmds[s.id]) undoLast[s.id] = snapOrders(s.id); }
+function undo() {
+  if (phase !== 'planning' || gameOver) return;
+  const u = undoStack.pop(); if (!u) return;
+  cmds[u.id] = u.parts.map((p) => ({ t: p.t, cmd: { ...p.cmd } })); partSel[u.id] = Math.min(u.part, cmds[u.id].length - 1);
+  undoLast[u.id] = snapOrders(u.id); undoT = -1e9;
+  if (sel !== u.id) select(u.id);
+  cmd = cmds[sel][partSel[sel]].cmd;
+  undoing = true; onCmdChanged(); undoing = false;
+}
 let rosterPending = false;
 function buildRosterSoon() { if (rosterPending) return; rosterPending = true; requestAnimationFrame(() => { rosterPending = false; buildRoster(); }); }
 
@@ -1170,12 +1396,16 @@ function buildVThrottle(el, key, { min, max, centered }) {
   const fromY = (y) => clamp(min + (1 - (y - 6) / H()) * (max - min), min, max);
   let drag = false;
   // the cockpit panel is CSS-scaled on narrow windows: convert screen px to the element's own px before mapping
-  const set = (e) => { const r = el.getBoundingClientRect(); let x = fromY((e.clientY - r.top) * el.clientHeight / r.height); if (centered && Math.abs(x) < 0.05) x = 0; cmd[key] = Math.round(x * 100) / 100; onCmdChanged(); };
-  el.addEventListener('pointerdown', (e) => { drag = true; el.setPointerCapture(e.pointerId); set(e); });
+  const yOf = (e) => { const r = el.getBoundingClientRect(); return (e.clientY - r.top) * el.clientHeight / r.height; };
+  const set = (e) => {
+    if (drag?.fine) { cmd[key] = clamp(Math.round((drag.v0 + (fromY(yOf(e)) - fromY(drag.y0)) * FINE.K) * 1000) / 1000, min, max); onCmdChanged(); return; } // FINE: relative, x0.2
+    let x = fromY(yOf(e)); if (centered && Math.abs(x) < 0.05) x = 0; cmd[key] = Math.round(x * 100) / 100; onCmdChanged();
+  };
+  el.addEventListener('pointerdown', (e) => { drag = { fine: fineK() < 1, y0: yOf(e), v0: cmd[key] }; el.setPointerCapture(e.pointerId); if (!drag.fine) set(e); });
   el.addEventListener('pointermove', (e) => drag && set(e));
   el.addEventListener('pointerup', () => (drag = false));
   el.addEventListener('dblclick', () => { cmd[key] = centered ? 0 : min; onCmdChanged(); });
-  el.addEventListener('wheel', (e) => { e.preventDefault(); cmd[key] = clamp(Math.round((cmd[key] - Math.sign(e.deltaY) * 0.05) * 100) / 100, min, max); onCmdChanged(); }, { passive: false });
+  el.addEventListener('wheel', (e) => { e.preventDefault(); cmd[key] = clamp(Math.round((cmd[key] - Math.sign(e.deltaY) * 0.05 * fineK()) * 1000) / 1000, min, max); onCmdChanged(); }, { passive: false });
   listeners.push((actual) => {
     const y = toY(cmd[key]); handle.style.top = `${y}px`;
     const y0 = toY(centered ? 0 : min); fill.style.top = `${Math.min(y, y0)}px`; fill.style.height = `${Math.abs(y - y0)}px`;
@@ -1189,12 +1419,16 @@ function buildHThrottle(el, key) {
   const toX = (x) => 6 + (x + 1) / 2 * W();
   const fromX = (px) => clamp((px - 6) / W() * 2 - 1, -1, 1);
   let drag = false;
-  const set = (e) => { const r = el.getBoundingClientRect(); let x = fromX((e.clientX - r.left) * el.clientWidth / r.width); if (Math.abs(x) < 0.05) x = 0; cmd[key] = Math.round(x * 100) / 100; onCmdChanged(); };
-  el.addEventListener('pointerdown', (e) => { drag = true; el.setPointerCapture(e.pointerId); set(e); });
+  const xOf = (e) => { const r = el.getBoundingClientRect(); return (e.clientX - r.left) * el.clientWidth / r.width; };
+  const set = (e) => {
+    if (drag?.fine) { cmd[key] = clamp(Math.round((drag.v0 + (fromX(xOf(e)) - fromX(drag.x0)) * FINE.K) * 1000) / 1000, -1, 1); onCmdChanged(); return; }
+    let x = fromX(xOf(e)); if (Math.abs(x) < 0.05) x = 0; cmd[key] = Math.round(x * 100) / 100; onCmdChanged();
+  };
+  el.addEventListener('pointerdown', (e) => { drag = { fine: fineK() < 1, x0: xOf(e), v0: cmd[key] }; el.setPointerCapture(e.pointerId); if (!drag.fine) set(e); });
   el.addEventListener('pointermove', (e) => drag && set(e));
   el.addEventListener('pointerup', () => (drag = false));
   el.addEventListener('dblclick', () => { cmd[key] = 0; onCmdChanged(); });
-  el.addEventListener('wheel', (e) => { e.preventDefault(); cmd[key] = clamp(Math.round((cmd[key] - Math.sign(e.deltaY) * 0.05) * 100) / 100, -1, 1); onCmdChanged(); }, { passive: false });
+  el.addEventListener('wheel', (e) => { e.preventDefault(); cmd[key] = clamp(Math.round((cmd[key] - Math.sign(e.deltaY) * 0.05 * fineK()) * 1000) / 1000, -1, 1); onCmdChanged(); }, { passive: false });
   listeners.push((actual) => {
     const x = toX(cmd[key]); handle.style.left = `${x}px`;
     const x0 = toX(0); fill.style.left = `${Math.min(x, x0)}px`; fill.style.width = `${Math.abs(x - x0)}px`;
@@ -1212,6 +1446,11 @@ const CROSS = { SCALE: 0.27, X_TRAVEL: 215, Y_TRAVEL: 220, GAIN: 2, GAIN_GHOST: 
 const KEY_RATE = 0.6;   // stick / pedal units per second while a key is held (full deflection in ~1.7 s)
 const KEY_TAP = 0.01;   // one tap
 const YAW_KEY_FACTOR = 0.5; // yaw (pedals) is half as sensitive as the stick: Q/E, pedal drag and wheel (user 2026-11-28)
+// FINE (user 2026-11-29: aiming needs tiny changes; Alt is the modifier): while Alt is held, or the FINE lamp is latched,
+// every input moves FINE.K as much - key taps and holds, the wheel, stick / pedal drags, the throttle sliders.
+const FINE = { K: 0.2, alt: false, latch: false };
+const fineK = () => (FINE.alt || FINE.latch ? FINE.K : 1);
+function setFine() { const b = document.getElementById('btnFine'); if (b) b.classList.toggle('lit', FINE.alt || FINE.latch); }
 
 // One cross control. The stick uses roll (x) / pitch (y, drag DOWN = + = nose up, marker below centre);
 // the RCS cross uses strafe (x) / vert (y, drag UP = + = move up, marker above centre). Same art and feel.
@@ -1236,7 +1475,7 @@ function buildCross(el, cfg = {}) {
   el.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); hi(true); });
   el.addEventListener('pointermove', (e) => {
     if (!drag) return;
-    const gain = cam.focus === 'ghost' ? CROSS.GAIN_GHOST : CROSS.GAIN;
+    const gain = (cam.focus === 'ghost' ? CROSS.GAIN_GHOST : CROSS.GAIN) * fineK();
     const dx = (e.clientX - drag.x) / (innerWidth / 2) * gain;
     const dy = (e.clientY - drag.y) / (innerHeight / 2) * gain * ys;
     drag = { x: e.clientX, y: e.clientY };
@@ -1262,16 +1501,16 @@ function buildPedals(el) {
   const TRAVEL = 32;
   for (const [pedal, sign] of [[pl, -1], [pr, 1]]) {
     let drag = false, y0 = 0, yaw0 = 0;
-    pedal.addEventListener('pointerdown', (e) => { drag = true; pedal.setPointerCapture(e.pointerId); y0 = e.clientY; yaw0 = cmd.yaw; });
+    pedal.addEventListener('pointerdown', (e) => { drag = true; pedal.setPointerCapture(e.pointerId); y0 = e.clientY; });
     pedal.addEventListener('pointermove', (e) => {
       if (!drag) return;
       // push a pedal DOWN to yaw that way. Continuous like the stick: no dead zone, no rounding (double-click zeroes)
-      cmd.yaw = clamp(yaw0 + sign * (e.clientY - y0) / 140, -1, 1); onCmdChanged(); // half as sensitive (user 2026-11-28; was /70)
+      cmd.yaw = clamp(cmd.yaw + sign * (e.clientY - y0) / 140 * fineK(), -1, 1); y0 = e.clientY; onCmdChanged(); // half as sensitive (user 2026-11-28; was /70); incremental so FINE applies mid-drag
     });
     pedal.addEventListener('pointerup', () => (drag = false));
   }
   el.addEventListener('dblclick', () => { cmd.yaw = 0; onCmdChanged(); });
-  el.addEventListener('wheel', (e) => { e.preventDefault(); cmd.yaw = clamp(cmd.yaw + Math.sign(e.deltaY) * 0.05 * YAW_KEY_FACTOR, -1, 1); onCmdChanged(); }, { passive: false });
+  el.addEventListener('wheel', (e) => { e.preventDefault(); cmd.yaw = clamp(cmd.yaw + Math.sign(e.deltaY) * 0.05 * YAW_KEY_FACTOR * fineK(), -1, 1); onCmdChanged(); }, { passive: false });
   listeners.push((actual) => {
     const mid = 36;
     // transform (not `bottom`) so the plates move with sub-pixel precision instead of jumping a pixel per ~3%
@@ -1288,8 +1527,142 @@ buildCross(document.getElementById('cross'));
 buildVThrottle(document.getElementById('thrVert'), 'vert', { min: -1, max: 1, centered: true });
 buildHThrottle(document.getElementById('thrStrafe'), 'strafe');
 buildPedals(document.getElementById('pedals'));
+
+// ---- grip: the stick in 3D (leans with pitch AND roll) with the gun trigger on its front (user 2026-11-30) ----
+// Its own small renderer; drawn only when something changes. Click anywhere on it (or G) = trigger.
+// Pull back = nose up, so +pitch tilts the grip toward the pilot; +roll tilts it right. MAX_DEG is the full deflection lean.
+const GRIP = { MAX_DEG: 22, PULSE_S: 0.09, EDGE: 0x8aa0b8, SAFE: 0x56677c, FIRE: 0xc8323d, HOT: 0xffffff };
+const grip = (() => {
+  const cv = document.getElementById('gripCv'); if (!cv) return null;
+  const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
+  r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); r.setSize(130, 150, false);
+  const sc = new THREE.Scene(), cm = new THREE.PerspectiveCamera(32, 130 / 150, 0.1, 50);
+  cm.position.set(-4.3, 2.6, 2.6); cm.lookAt(0, 0.85, 0); // pilot's left, a little behind and above: pitch and roll both read
+  const wire = (geo, col, fill, edgeDeg = 25) => {
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: fill ?? 0x16212e, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })));
+    g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, edgeDeg), new THREE.LineBasicMaterial({ color: col })));
+    return g;
+  };
+  // base plate with fore/aft/left/right ticks and the boot; it doesn't move
+  const plate = wire(new THREE.CylinderGeometry(0.9, 0.9, 0.06, 32), 0x2a3a4c, 0x0b1118); sc.add(plate);
+  const tick = new THREE.LineBasicMaterial({ color: 0x3a4a5c }), tk = [];
+  for (const [x, z] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) tk.push(x * 0.55, 0.04, z * 0.55, x * 0.85, 0.04, z * 0.85);
+  const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(tk, 3)); sc.add(new THREE.LineSegments(tg, tick));
+  const fwdMark = wire(new THREE.ConeGeometry(0.07, 0.16, 3), 0x7d8ea3, 0x7d8ea3); fwdMark.rotation.x = -Math.PI / 2; fwdMark.position.set(0, 0.05, -0.97); sc.add(fwdMark);
+  // where the grip top points, dropped onto the plate (reads like the stick cross)
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.07, 16), new THREE.MeshBasicMaterial({ color: 0xffd84a })); shadow.rotation.x = -Math.PI / 2; sc.add(shadow);
+  sc.add(wire(new THREE.CylinderGeometry(0.32, 0.42, 0.18, 16), 0x3a4a5c, 0x101924));
+  // the moving stick: shaft + grip + head; pivot at the plate
+  const piv = new THREE.Group(); sc.add(piv);
+  const shaft = wire(new THREE.CylinderGeometry(0.07, 0.07, 0.5, 10), 0x4a5d72); shaft.position.y = 0.3; piv.add(shaft);
+  const prof = [[0, 0], [0.17, 0], [0.2, 0.12], [0.18, 0.35], [0.22, 0.6], [0.2, 0.8], [0.27, 0.95], [0.27, 1.08], [0.18, 1.18], [0, 1.2]].map(([x, y]) => new THREE.Vector2(x, y));
+  const body = wire(new THREE.LatheGeometry(prof, 16), GRIP.EDGE, undefined, 30); body.position.y = 0.5; body.rotation.x = -0.12; piv.add(body); // edges: only the profile's bends, not every facet
+  // trigger: a curved finger lever on the front (-z) under the head; hinge at its top
+  const trigPiv = new THREE.Group(); trigPiv.position.set(0, 1.36, -0.3); piv.add(trigPiv);
+  const tshape = new THREE.Shape(); tshape.moveTo(0, 0); tshape.quadraticCurveTo(-0.2, -0.12, -0.17, -0.38); tshape.lineTo(-0.1, -0.36); tshape.quadraticCurveTo(-0.12, -0.14, 0.03, -0.05); tshape.lineTo(0, 0);
+  const tgeo = new THREE.ExtrudeGeometry(tshape, { depth: 0.1, bevelEnabled: false }); tgeo.translate(0, 0, -0.05); tgeo.rotateY(-Math.PI / 2); // shape -x = forward (-z)
+  const trig = wire(tgeo, GRIP.SAFE, GRIP.SAFE); trigPiv.add(trig);
+  // guard: a hoop in front of the trigger, hinged at the top; flips up when the guns are on (looks only)
+  const guardPiv = new THREE.Group(); guardPiv.position.set(0, 1.44, -0.3); piv.add(guardPiv);
+  const gc = new THREE.CatmullRomCurve3([[0, 0, 0], [0, -0.06, -0.26], [0, -0.3, -0.32], [0, -0.5, -0.12], [0, -0.52, 0.04]].map((v) => new THREE.Vector3(...v)));
+  const guard = wire(new THREE.TubeGeometry(gc, 16, 0.025, 5), 0x7d8ea3, 0x7d8ea3, 60); guardPiv.add(guard);
+  const set = (g, col) => { g.children[0].material.color.setHex(col); g.children[1].material.color.setHex(col); };
+  const st = { pitch: NaN, roll: NaN, fire: null, pulse: 0, hover: false, key: '' };
+  return {
+    draw(pitch, roll, fire, dt = 0) {
+      if (st.pulse > 0) st.pulse = Math.max(0, st.pulse - dt);
+      const key = `${pitch.toFixed(4)}|${roll.toFixed(4)}|${fire}|${st.pulse > 0}|${st.hover}`;
+      if (key === st.key) return; st.key = key;
+      const a = THREE.MathUtils.degToRad(GRIP.MAX_DEG);
+      piv.rotation.set(pitch * a, 0, -roll * a, 'XZY'); // +pitch: top toward the pilot (+z); +roll: top to the right (+x)
+      piv.updateMatrixWorld(true);
+      const top = new THREE.Vector3(0, 1.7, 0).applyMatrix4(piv.matrixWorld); shadow.position.set(top.x, 0.045, top.z);
+      const hot = st.pulse > 0;
+      set(trig, hot ? GRIP.HOT : fire ? GRIP.FIRE : st.hover ? 0x8aa0b8 : GRIP.SAFE);
+      trigPiv.rotation.x = fire ? (hot ? -0.38 : -0.22) : 0;           // squeezed back toward the grip
+      guardPiv.rotation.x = fire ? 1.9 : 0;                            // flipped up and out of the way
+      set(guard, fire ? 0xffd84a : 0x7d8ea3);
+      r.render(sc, cm);
+    },
+    pulse() { st.pulse = GRIP.PULSE_S; st.key = ''; },
+    hover(on) { st.hover = on; st.key = ''; },
+  };
+})();
+function drawGrip(actual, dt) {
+  if (!grip) return;
+  const live = phase === 'replay' || phase === 'matchReplay';
+  const c = live ? (actual ?? S.neutralControls()) : (cmd ?? S.neutralControls());
+  grip.draw(c.pitch || 0, c.roll || 0, !!c.fire, dt);
+  const v = document.getElementById('vTrig'), txt = c.fire ? 'FIRING' : 'SAFE';
+  if (v.textContent !== txt) { v.textContent = txt; v.classList.toggle('fire', !!c.fire); }
+}
+// fire mode toggle switch: a small bat-handle toggle under the grip, lying sideways (user 2026-11-30: "much smaller ...
+// below the stick horizontally"). Lever left = FREE (red label), right = SMART (green label).
+function drawFireSwitch() {
+  const svg = document.getElementById('fmSw'); if (!svg) return;
+  const smart = !!sel && modeOf(sel) === 'smart', key = smart ? 's' : 'f';
+  if (svg.dataset.k === key) return; svg.dataset.k = key;
+  const cx = 56, cy = 11, tip = smart ? cx + 17 : cx - 17;
+  let h = `<text x="2" y="15" font-size="10" letter-spacing="1" fill="${smart ? '#56677c' : '#ff6b77'}">FREE</text>`;
+  h += `<text x="110" y="15" text-anchor="end" font-size="10" letter-spacing="1" fill="${smart ? '#0cc003' : '#56677c'}">SMART</text>`;
+  h += `<rect x="${cx - 22}" y="3" width="44" height="16" rx="2" fill="#101924" stroke="#2a3a4c"/>`;
+  h += `<polygon points="${cx},${cy - 7} ${cx + 6},${cy - 3.5} ${cx + 6},${cy + 3.5} ${cx},${cy + 7} ${cx - 6},${cy + 3.5} ${cx - 6},${cy - 3.5}" fill="#2a3442" stroke="#8aa0b8"/>`; // hex nut
+  h += `<path d="M${cx},${cy - 1.5} L${tip},${cy - 2.5} L${tip},${cy + 2.5} L${cx},${cy + 1.5} Z" fill="#c9d6e6" stroke="#8aa0b8" stroke-width=".8"/>`; // bat lever
+  h += `<circle cx="${tip}" cy="${cy}" r="3.2" fill="#e8eef6" stroke="#8aa0b8" stroke-width=".8"/>`;
+  svg.innerHTML = h;
+}
+function toggleFireMode() {
+  if (phase !== 'planning' || gameOver || !sel || !commandable(selShip())) return;
+  fireMode[sel] = modeOf(sel) === 'smart' ? 'free' : 'smart'; onCmdChanged();
+}
+{ const fc = document.getElementById('fmCtl'); if (fc) fc.onclick = (e) => { e.stopPropagation(); toggleFireMode(); }; } // inside the grip panel: don't pull the trigger too
+// FIRE strip under the turn bar: red = the guns may fire there (trigger on AND inside the window); dark red = inside
+// the window but the trigger is off in that part; yellow brackets = your FREE brackets; green (SMART) = hit moments.
+const fsTrack = document.getElementById('fsTrack');
+let fsDrag = null;
+function renderFireStrip() {
+  const strip = document.getElementById('fireStrip'), p = phase === 'planning' && !gameOver ? cmds[sel] : null;
+  strip.style.display = p ? '' : 'none'; if (!p) return;
+  const smart = modeOf(sel) === 'smart', N = S.FRAMES_PER_TURN, fw = fireWindow(sel), order = orderOf(sel);
+  strip.classList.toggle('smart', smart);
+  const pct = (f) => `${(100 * f / N).toFixed(3)}%`;
+  let h = '', run = null;
+  const flush = (end) => { if (run) h += `<div class="fsOn${run.on ? (smart ? ' smart' : '') : ' held'}" style="left:${pct(run.a - 1)};width:${pct(end - run.a + 1)}"></div>`; run = null; };
+  for (let f = 1; f <= N; f++) {
+    const inW = !fw || S.inFireWindow(fw, f), st = inW ? (S.cmdAt(order, f).fire ? 1 : 0) : -1;
+    if (run && run.st !== st) flush(f - 1);
+    if (!run && st >= 0) run = { a: f, st, on: st === 1 };
+  }
+  flush(N);
+  const wins = fsDrag ? [...(fireWins[sel] ?? []), fsDrag.w] : fireWins[sel] ?? [];
+  if (!smart) for (const [a, b] of wins) h += `<div class="fsBr l" style="left:${pct(S.stepOf(a))}"></div><div class="fsBr r" style="left:${pct(S.stepOf(b))}"></div>`;
+  h += `<div class="fsLbl">${smart ? 'FIRE · SMART' : wins.length ? 'FIRE · BRACKETS' : 'FIRE · WHOLE TURN'}</div>`;
+  if (h !== fsTrack._h) { fsTrack.innerHTML = h; fsTrack._h = h; }
+}
+const fsTime = (e) => { const r = fsTrack.getBoundingClientRect(); return snapT(clamp((e.clientX - r.left) / r.width, 0, 1) * TURN_T, 0, TURN_T); };
+const fsWinAt = (t) => (fireWins[sel] ?? []).findIndex(([a, b]) => t >= a - 0.05 && t <= b + 0.05);
+fsTrack.addEventListener('pointerdown', (e) => {
+  e.stopPropagation(); if (phase !== 'planning' || gameOver || modeOf(sel) === 'smart') return;
+  const t = fsTime(e);
+  if (e.button === 2) { const k = fsWinAt(t); if (k >= 0) { fireWins[sel].splice(k, 1); onCmdChanged(); } return; }
+  if (e.button === 0) { fsDrag = { t0: t, w: [t, t] }; fsTrack.setPointerCapture(e.pointerId); }
+});
+fsTrack.addEventListener('pointermove', (e) => { if (!fsDrag) return; const t = fsTime(e); fsDrag.w = [Math.min(fsDrag.t0, t), Math.max(fsDrag.t0, t)]; scrub = { i: S.stepOf(t) }; });
+fsTrack.addEventListener('pointerup', () => {
+  if (!fsDrag) return; const [a, b] = fsDrag.w; fsDrag = null; scrub = null;
+  if (b - a < 0.05) return; // a click, not a drag
+  const w = [...(fireWins[sel] ?? []), [a, b]].sort((x, y) => x[0] - y[0]), out = []; // merge overlapping brackets
+  for (const r of w) { const l = out[out.length - 1]; if (l && r[0] <= l[1]) l[1] = Math.max(l[1], r[1]); else out.push([...r]); }
+  fireWins[sel] = out; onCmdChanged();
+});
+fsTrack.addEventListener('dblclick', () => { if (modeOf(sel) === 'smart' || !fireWins[sel]?.length) return; fireWins[sel] = []; onCmdChanged(); });
+fsTrack.addEventListener('contextmenu', (e) => e.preventDefault());
+function pullTrigger() { if (phase !== 'planning' || gameOver || !cmd) return; cmd.fire = !cmd.fire; onCmdChanged(); }
+{ const gc = document.getElementById('gripCtl'); if (gc) { gc.onclick = pullTrigger; gc.onmouseenter = () => grip?.hover(true); gc.onmouseleave = () => grip?.hover(false); } }
 const pct = (x) => `${Math.round(x * 100)}%`;
 const sgn = (x) => (x > 0 ? '+' : '') + Math.round(x * 100);
+let lastActual = null;
 function syncControls(actual) {
   actual = actual || selShip()?.ctl || S.neutralControls();
   listeners.forEach((f) => f(actual));
@@ -1299,7 +1672,7 @@ function syncControls(actual) {
   setReadout('vStrafe', numSpan('strafe'));
   setReadout('vStick', `pitch ${numSpan('pitch')}   roll ${numSpan('roll')}`);
   setReadout('vYaw', numSpan('yaw'));
-  const bg = document.getElementById('btnGuns'); bg.innerHTML = cmd.fire ? 'GUNS<br>FIRE' : 'GUNS<br>HOLD'; bg.classList.toggle('on', cmd.fire);
+  lastActual = actual; drawGrip(actual, 0); drawFireSwitch();
   const bb = document.getElementById('btnBrake'); bb.innerHTML = cmd.brake ? 'BRAKE<br>ON' : 'BRAKE'; bb.classList.toggle('brake', !!cmd.brake);
   document.getElementById('cockpit').classList.toggle('braking', !!cmd.brake);
 }
@@ -1329,9 +1702,11 @@ document.getElementById('cockpit').addEventListener('click', (e) => {
 // Brake autopilot (sim.js brakeCommand): turn nose or tail onto the direction of travel, then retro / main to a stop.
 function toggleBrake() { if (phase !== 'planning' || gameOver || !cmd) return; cmd.brake = !cmd.brake; onCmdChanged(); }
 document.getElementById('btnBrake').onclick = toggleBrake;
-document.getElementById('btnGuns').onclick = () => { cmd.fire = !cmd.fire; onCmdChanged(); };
 document.getElementById('btnZero').onclick = () => zeroControls();
 document.getElementById('btnZeroThr').onclick = () => zeroThrottles();
+document.getElementById('btnFine').onclick = () => { FINE.latch = !FINE.latch; setFine(); };
+document.getElementById('btnUndo').onclick = () => undo();
+document.getElementById('mfdAim').onclick = () => { aimMode = aimMode === 'gcam' ? 'scope' : 'gcam'; drawAim(); }; // switch aim views
 document.getElementById('btnCommit').onclick = () => commitTurn();
 function zeroControls() { Object.assign(cmd, { pitch: 0, roll: 0, yaw: 0 }); onCmdChanged(); }          // X: stick + pedals
 function zeroThrottles() { Object.assign(cmd, { main: 0, retro: 0, strafe: 0, vert: 0 }); onCmdChanged(); } // Z: all four throttles
@@ -1655,11 +2030,11 @@ function drawLamps() {
 
 // ---------------- keys ----------------
 const held = new Set();
-addEventListener('keyup', (e) => held.delete(e.key.toLowerCase()));
-addEventListener('blur', () => held.clear());
+addEventListener('keyup', (e) => { held.delete(e.key.toLowerCase()); if (e.key === 'Alt') { e.preventDefault(); FINE.alt = false; setFine(); } });
+addEventListener('blur', () => { held.clear(); FINE.alt = false; setFine(); });
 function applyHeldKeys(dt) {
   if (!held.size || phase !== 'planning') return;
-  const step = KEY_RATE * dt;
+  const step = KEY_RATE * dt * fineK();
   if (held.has('w')) cmd.pitch -= step; if (held.has('s')) cmd.pitch += step; // W push = nose down, S pull = nose up
   if (held.has('a')) cmd.roll -= step; if (held.has('d')) cmd.roll += step;
   if (held.has('q')) cmd.yaw -= step * YAW_KEY_FACTOR; if (held.has('e')) cmd.yaw += step * YAW_KEY_FACTOR; // pedals: half the stick's key rate
@@ -1668,7 +2043,7 @@ function applyHeldKeys(dt) {
   cmd.pitch = clamp(cmd.pitch, -1, 1); cmd.roll = clamp(cmd.roll, -1, 1); cmd.yaw = clamp(cmd.yaw, -1, 1); onCmdChanged();
 }
 // Double-tap a control key (W S A D Q E, Shift / Ctrl) = that control all the way in that direction (user 2026-11-29)
-const DOUBLE_TAP_MS = 300, lastTap = {};
+const DOUBLE_TAP_MS = 200, lastTap = {}; // was 300; quick taps to dial in yaw kept hitting it (user 2026-11-29)
 function doubleTap(k) {
   const now = performance.now(), hit = now - (lastTap[k] ?? -1e9) < DOUBLE_TAP_MS;
   lastTap[k] = hit ? -1e9 : now; // a third tap starts over
@@ -1676,8 +2051,10 @@ function doubleTap(k) {
 }
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return; // typing a value: no hotkeys
+  if (e.key === 'Alt' || e.altKey) { e.preventDefault(); if (!FINE.alt) { FINE.alt = true; setFine(); } } // Alt = FINE (and keep Alt+D etc. from the browser)
+  if (e.key === 'Alt') return;
   const k = e.key.toLowerCase();
-  const nudge = (key, d, lo = -1, hi = 1) => { cmd[key] = clamp(Math.round((cmd[key] + d) * 100) / 100, lo, hi); onCmdChanged(); };
+  const nudge = (key, d, lo = -1, hi = 1) => { cmd[key] = clamp(Math.round((cmd[key] + d) * 1000) / 1000, lo, hi); onCmdChanged(); };
   if (phase === 'matchReplay') {
     if (k === ' ') { e.preventDefault(); document.getElementById('mrPlay').click(); }
     else if (k === 'tab' || k === ']') { e.preventDefault(); cycleFollow(e.shiftKey ? -1 : 1); }
@@ -1689,7 +2066,8 @@ addEventListener('keydown', (e) => {
   else if (k === 'tab') { e.preventDefault(); cycleSelection(e.shiftKey ? -1 : 1); }
   else if (['1', '2', '3'].includes(k)) { const m = world.ships.filter(commandable)[+k - 1]; if (m) select(m.id); }
   else if (k === 'f') boresightTarget();
-  else if (k === 'g') { cmd.fire = !cmd.fire; onCmdChanged(); }
+  else if (k === 'g') pullTrigger();
+  else if (k === 'm') toggleFireMode();
   else if (k === 'v') { cam.focus = cam.focus === 'ship' ? 'ghost' : 'ship'; cam.snapQ = true; }
   else if (k === 'c') { cam.mode = cam.mode === 'chase' ? 'free' : 'chase'; }
   else if (k === 't') { cam.padlock = !cam.padlock; if (cam.padlock) { cam.orbit.ship.az = 0; cam.orbit.ship.el = 0.2; } } // T: start over your shoulder, facing the target
@@ -1697,17 +2075,18 @@ addEventListener('keydown', (e) => {
   else if (k === 'b') toggleBrake();
   else if (k === 'z' && phase === 'planning') zeroThrottles();
   else if (k === 'r') replayLast();
+  else if (k === 'u') undo();
   else if ((k === 'delete' || k === 'backspace') && phase === 'planning') removeCut(partSel[sel]); // remove the cut that starts the part you're editing
   else if (k === 'h') document.getElementById('help').classList.toggle('hide');
   else if ('wasdqe'.includes(k) && k.length === 1) {
     if (!e.repeat && phase === 'planning') { // a tap always moves one step, even if released before the next frame
-      const st = KEY_TAP, d = { w: ['pitch', -st], s: ['pitch', st], a: ['roll', -st], d: ['roll', st], q: ['yaw', -st * YAW_KEY_FACTOR], e: ['yaw', st * YAW_KEY_FACTOR] }[k];
+      const st = KEY_TAP * fineK(), d = { w: ['pitch', -st], s: ['pitch', st], a: ['roll', -st], d: ['roll', st], q: ['yaw', -st * YAW_KEY_FACTOR], e: ['yaw', st * YAW_KEY_FACTOR] }[k];
       cmd[d[0]] = doubleTap(k) ? Math.sign(d[1]) : clamp(cmd[d[0]] + d[1], -1, 1); onCmdChanged();
     }
     held.add(k);
   }
   else if (k === 'shift' || k === 'control') { // main throttle: continuous while held, like the stick keys
-    if (!e.repeat && phase === 'planning') { if (doubleTap(k)) { cmd.main = k === 'shift' ? 1 : 0; onCmdChanged(); } else nudge('main', k === 'shift' ? KEY_TAP : -KEY_TAP, 0, 1); }
+    if (!e.repeat && phase === 'planning') { if (doubleTap(k)) { cmd.main = k === 'shift' ? 1 : 0; onCmdChanged(); } else nudge('main', (k === 'shift' ? KEY_TAP : -KEY_TAP) * fineK(), 0, 1); }
     held.add(k);
   }
 });
@@ -1729,6 +2108,8 @@ function frame(now) {
     const i0 = Math.min(hist.length - 1, Math.floor(fT)), i1 = Math.min(hist.length - 1, i0 + 1), u = clamp(fT - i0, 0, 1);
     states = hist[i0].ships.map((h) => interpState(h, hist[i1].ships.find((x) => x.id === h.id) ?? h, u));
     setBullets(hist[i0].bullets);
+    // trigger kicks once per round the selected ship fires (a new shot number in its bullet ids)
+    for (const b of hist[i0].bullets) if (b.owner === sel && b.kind !== 'flak') { const shot = b.bid.split(':')[1]; if (!replay.shots) replay.shots = new Set(); if (!replay.shots.has(shot)) { replay.shots.add(shot); grip?.pulse(); if (window.__tf) __tf.gripPulses = (__tf.gripPulses || 0) + 1; } }
     for (const ev of replay.r.events) if (ev.frame <= i0 && !replay.firedEvents.has(ev)) { replay.firedEvents.add(ev); spawnFlash(ev.pos, ev); }
     liveTime(fT);
     placeShips(states);
@@ -1744,14 +2125,15 @@ function frame(now) {
     // while you hover the ribbon or the turn bar (scrub) it stops there instead
     const n = plan.ghost.length, u = ((clockT / S.SCRAMBLE.TURN_SIM_TIME) % 1 + 1) % 1, i = scrub ? clamp(scrub.i, 0, n - 1) : clamp(Math.floor(u * (n - 1)), 0, n - 1);
     placeMesh(youMoving, plan.ghost[i]);
-    plan.movingIndex = i; dangerTime(i * S.SCRAMBLE.DT); stopFace();
+    plan.movingIndex = i; dangerTime(i * S.SCRAMBLE.DT); stopFace(); aimTime(i);
     // scrubbing: every ghost (yours and the enemy's) at that moment; otherwise at the end of the turn
     for (const s of world.ships) { const vw = views[s.id], path = plans[s.id] ?? projs[s.id]; if (path && vw?.ghost.visible) placeMesh(vw.ghost, path[scrub ? Math.min(scrub.i, path.length - 1) : path.length - 1]); }
   }
   states.forEach((st, k) => { if (!views[st.id]) return; setPlumes(views[st.id].mesh, st.hp > 0 ? st.ctl : S.neutralControls(), Math.sin(clockT * 50 + k)); aimTurrets(views[st.id].mesh, st); });
   fx.update(dt);
+  drawGrip(lastActual, dt);
   applyHeldKeys(dt);
-  drawCutMarks(); renderTurnBar();
+  drawCutMarks(); renderTurnBar(); renderFireStrip();
   const a = mrA ?? states.find((x) => x.id === sel) ?? null;
   const tgt = targetShip(), b = tgt ? states.find((x) => x.id === tgt.id) : null;
   if (a) updateCamera(dt, a, b);
@@ -1796,4 +2178,4 @@ if (!URLP.get('scenario')) showMenu(); // straight into a match only from a deep
 cam.snapQ = true;
 requestAnimationFrame(frame);
 // debug handle for automated checks
-window.__tf = { get danger() { return danger; }, dangerObjs: { couldLines, couldHeads, couldDots }, get preview() { return preview; }, get live() { return live; }, get stopInfo() { return stopInfo; }, liveLines, runPreview, dangerTime, cutAt: (t) => cutAt(t), removeCut: (k) => removeCut(k), moveCut: (k, t) => moveCut(k, t), selectPart: (k) => selectPart(k), get partSel() { return partSel; }, get scrub() { return scrub; }, get aiPlan() { return aiPlan; }, get lastFoeGap() { return lastFoeGap; }, get projs() { return projs; }, exportMatch, get recorder() { return recorder; }, get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, loadReplayFile, get loadedReplay() { return loadedReplay; }, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };
+window.__tf = { grip, drawGrip, pullTrigger, fireMode, fireWins, fireWindow, orderFor, hitFrames, toggleFireMode, get aimMode() { return aimMode; }, get danger() { return danger; }, dangerObjs: { couldLines, couldHeads, couldDots }, get preview() { return preview; }, get live() { return live; }, get stopInfo() { return stopInfo; }, get aim() { return aim; }, undo, get undoDepth() { return undoStack.length; }, FINE, fineK, liveLines, runPreview, dangerTime, cutAt: (t) => cutAt(t), removeCut: (k) => removeCut(k), moveCut: (k, t) => moveCut(k, t), selectPart: (k) => selectPart(k), get partSel() { return partSel; }, get scrub() { return scrub; }, get aiPlan() { return aiPlan; }, get lastFoeGap() { return lastFoeGap; }, get projs() { return projs; }, exportMatch, get recorder() { return recorder; }, get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, loadReplayFile, get loadedReplay() { return loadedReplay; }, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };

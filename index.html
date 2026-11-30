@@ -94,6 +94,16 @@
   button.hx { background:#1d2733; color:#c9d6e6; } button.hx:hover { background:#2a394d; }
   button.hx.on { background:#c8323d; color:#fff; } button.hx.brake { background:#2f8a49; color:#fff; }
   button.hxw.go { background:#1d4a2a; color:#9fe39f; } button.hxw.go:hover { background:#256136; } button.hxw:disabled { opacity:.4; }
+  button.hx.lit { background:#ffd84a; color:#2a2002; } /* FINE: yellow = focus */
+  #fmCtl { cursor:pointer; line-height:0; }
+  #fireStrip { height:12px; margin-top:-6px; } #fsTrack { position:relative; height:100%; background:#0b131c; border:1px solid var(--line); border-radius:3px; cursor:crosshair; overflow:hidden; }
+  #fireStrip.smart #fsTrack { cursor:default; }
+  .fsOn { position:absolute; top:2px; bottom:2px; background:#c8323d; pointer-events:none; } .fsOn.smart { background:#0cc003; } .fsOn.held { background:#3d2328; }
+  .fsBr { position:absolute; top:-1px; bottom:-1px; width:6px; border:2px solid #ffd84a; pointer-events:none; } .fsBr.l { border-right:0; } .fsBr.r { border-left:0; margin-left:-6px; }
+  .fsLbl { position:absolute; left:4px; top:-1px; font:9px Consolas,monospace; color:#9aabbf; pointer-events:none; letter-spacing:1px; }
+  #gripCtl { cursor:pointer; } #gripCv { display:block; width:130px; height:150px; }
+  #vTrig.fire { color:#ff6b77; }
+  #mfdAim { width:190px; cursor:pointer; } #aimCue { font-size:11px; letter-spacing:1px; line-height:1.4; min-height:30px; }
   .lamp.red { background:#FF394B; color:#0b0707; } .lamp.amber { background:#ffb23b; color:#2a1a02; }
   .lamp.red.blink { animation:lampblink 1.2s steps(1) infinite; } @keyframes lampblink { 50% { background:#5a141b; color:#ff8b8b; } }
   /* ---------- cockpit panel ---------- */
@@ -193,12 +203,12 @@
   <b style="color:#fff">How a turn works</b><br>
   Set your controls; the blue ribbon is exactly where they take you over the next <b>2.3 s</b>.
   The controls hold for the whole turn, unless you cut it: hover your ribbon (or the bar above the controls) to see every ship at that moment, click to cut there and set new controls for the rest. Click another part to edit it; drag a &#9670; to move a cut; right-click it or <kbd>Del</kbd> to remove it. Commit, both ships fly it at once, then you plan again.<br><br>
-  <b style="color:#fff">Squadron:</b> <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> / <kbd>Tab</kbd> / click a ship to give it orders. Click an enemy (or <kbd>F</kbd> = enemy nearest screen centre) to make it that ship's target. Set every ship, then commit once.<br><br><kbd>Space</kbd> commit turn (all ships) &nbsp; <kbd>G</kbd> guns<br>
+  <b style="color:#fff">Squadron:</b> <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> / <kbd>Tab</kbd> / click a ship to give it orders. Click an enemy (or <kbd>F</kbd> = enemy nearest screen centre) to make it that ship's target. Set every ship, then commit once.<br><br><kbd>Space</kbd> commit turn (all ships) &nbsp; <kbd>G</kbd> trigger (guns) &nbsp; <kbd>M</kbd> fire mode FREE / SMART<br>
   <kbd>V</kbd> camera on ghost / ship<br>
   <kbd>C</kbd> camera follows ship rotation on / off (off by default) &nbsp; <kbd>T</kbd> look at enemy<br>
   <kbd>RMB</kbd>/<kbd>LMB</kbd> drag in space: orbit &nbsp; wheel: zoom<br>
-  <kbd>W</kbd>/<kbd>S</kbd> hold to push / pull &nbsp; <kbd>A</kbd>/<kbd>D</kbd> hold to roll &nbsp; <kbd>Q</kbd>/<kbd>E</kbd> hold for pedals &nbsp; <kbd>Shift</kbd>/<kbd>Ctrl</kbd> main throttle<br>Double-tap any of these = all the way.<br>Pitch and yaw are relative to the ship, not the world.<br>
-  <kbd>B</kbd> brake autopilot (turns and burns to a stop) &nbsp; <kbd>X</kbd> centre stick + pedals &nbsp; <kbd>Z</kbd> zero all throttles &nbsp; <kbd>R</kbd> replay last turn<br>
+  <kbd>W</kbd>/<kbd>S</kbd> hold to push / pull &nbsp; <kbd>A</kbd>/<kbd>D</kbd> hold to roll &nbsp; <kbd>Q</kbd>/<kbd>E</kbd> hold for pedals &nbsp; <kbd>Shift</kbd>/<kbd>Ctrl</kbd> main throttle<br>Double-tap any of these = all the way. Hold <kbd>Alt</kbd> = every input ×5 finer.<br>Pitch and yaw are relative to the ship, not the world.<br>
+  <kbd>B</kbd> brake autopilot (turns and burns to a stop) &nbsp; <kbd>X</kbd> centre stick + pedals &nbsp; <kbd>Z</kbd> zero all throttles &nbsp; <kbd>R</kbd> replay last turn &nbsp; <kbd>U</kbd> undo<br>
   Stick: press on the cross and drag; it moves from where it was. Camera on ghost (<kbd>V</kbd>) = 5× finer. Black ticks = last turn.<br>Double-click a control to zero it. Wheel over a control nudges it.<br>
   <kbd>H</kbd> hide this
 </div>
@@ -225,6 +235,7 @@
     <div class="mfd" id="mfdL"><div class="mcap">SQDN</div><div id="roster"></div></div>
     <div id="ctrls">
       <div id="turnbar"><div id="tbTrack"></div></div>
+      <div id="fireStrip" title="FIRE: where your guns can fire this turn. FREE: drag to bracket the firing times (right-click a bracket removes it, double-click clears); no brackets = the whole turn. SMART: set by the scope"><div id="fsTrack"></div></div>
       <div class="crowc">
   <div class="ctl"><div class="lbl">Main</div><div class="throttle main" id="thrMain"></div><div class="val" id="vMain"></div></div>
   <div class="ctl"><div class="lbl">Retro</div><div class="throttle retro" id="thrRetro"></div><div class="val" id="vRetro"></div></div>
@@ -232,18 +243,20 @@
   <div class="ctl"><div class="lbl">RCS vertical</div><div class="throttle centered" id="thrVert"></div><div class="val" id="vVert"></div></div>
   <div class="ctl" style="justify-content:center"><div class="lbl">RCS strafe</div><div class="hthrottle" id="thrStrafe"></div><div class="val" id="vStrafe"></div></div>
   <div class="sep"></div>
-  <div class="ctl"><div class="lbl">Stick — pitch / roll (pull back = nose up)</div><div class="cross" id="cross"></div><div class="val" id="vStick"></div></div>
   <div class="ctl"><div class="lbl">Pedals — yaw</div><div class="pedals" id="pedals"></div><div class="val" id="vYaw"></div></div>
+  <div class="ctl"><div class="lbl">Stick — pitch / roll (pull back = nose up)</div><div class="cross" id="cross"></div><div class="val" id="vStick"></div></div>
+  <div class="ctl" id="gripCtl" title="Trigger: click (or G) to fire guns this part"><div class="lbl">Grip · trigger</div><canvas id="gripCv" width="130" height="150"></canvas><div class="val" id="vTrig"></div><div id="fmCtl" title="Fire mode (M): FREE = the trigger fires the whole part, or only inside brackets you drag on the FIRE strip. SMART = fires only when a round would pass close to the target (inside the dashed ring on the scope)"><svg id="fmSw" viewBox="0 0 112 22" width="112" height="22"></svg></div></div>
       </div>
     </div>
+    <div class="mfd" id="mfdAim"><div class="mcap" style="display:flex;justify-content:space-between"><span id="aimName">GUN CAM ⇄</span><span id="aimScale"></span></div><div id="aimSub" style="font-size:10px;letter-spacing:0;color:#7d8ea3;margin:-2px 0 2px"></div><svg id="aimSvg" viewBox="-100 -100 200 200" width="180" height="180" style="display:block;overflow:hidden"></svg><div id="aimCue"></div></div>
     <div id="mrbar"><button id="mrPlay">Pause</button><input type="range" id="mrSlider" min="0" max="1" value="0" step="1">
   <span id="mrInfo"></span><button id="mrPrev" title="Follow previous ship ([ or Shift+Tab)">◀ ship</button><button id="mrNext" title="Follow next ship (] or Tab)">ship ▶</button><button id="mrExit">Exit replay</button></div>
     <div id="annun">
       <div class="mcap">MASTER CAUTION</div>
       <div class="hrow"><i class="hx lamp" id="anSpd" title="High speed: more than 1.5 / 2 turns of full brake to stop from the end of this plan">HIGH<br>SPD</i><i class="hx lamp" id="anFlak" title="Flak will hit you this turn with this plan">FLAK</i><i class="hx lamp" id="anRock" title="This plan hits a rock">ROCK</i></div>
-      <div class="hrow off"><i class="hx lamp" id="anNext" title="Flak fired this turn will hit you next turn if you hold these controls">NEXT<br>FLAK</i><button class="hx" id="btnZeroThr" title="Zero all throttles (Z)">ZERO<br>THR</button></div>
-      <div class="hrow"><button class="hx" id="btnGuns">GUNS</button><button class="hx" id="btnBrake" title="Autopilot: turn nose or tail onto your direction of travel, then burn to a stop (B)">BRAKE</button><button class="hx" id="btnZero" title="Centre stick and pedals (X)">CTR<br>STICK</button></div>
-      <div class="hrow off crow-go"><button class="hxw go" id="btnCommit" title="Commit turn (Space)">COMMIT</button></div>
+      <div class="hrow off"><i class="hx lamp" id="anNext" title="Flak fired this turn will hit you next turn if you hold these controls">NEXT<br>FLAK</i><button class="hx" id="btnZeroThr" title="Zero all throttles (Z)">ZERO<br>THR</button><button class="hx" id="btnFine" title="Fine control: every input x5 finer while lit. Hold Alt, or click to latch">FINE<br>×5</button></div>
+      <div class="hrow"><button class="hx" id="btnBrake" title="Autopilot: turn nose or tail onto your direction of travel, then burn to a stop (B)">BRAKE</button><button class="hx" id="btnZero" title="Centre stick and pedals (X)">CTR<br>STICK</button></div>
+      <div class="hrow crow-go"><button class="hx" id="btnUndo" title="Undo your last burst of edits (U)">UNDO</button><button class="hxw go" id="btnCommit" title="Commit turn (Space)">COMMIT</button></div>
     </div>
     <div class="mfd" id="mfdR"><div class="mcap">TGT</div><div id="info"></div></div>
   </div>

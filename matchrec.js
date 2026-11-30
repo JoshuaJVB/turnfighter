@@ -20,8 +20,10 @@
 export const CMD_KEYS = ['main', 'retro', 'strafe', 'vert', 'pitch', 'roll', 'yaw', 'fire', 'brake'];
 const r2 = (x) => Math.round(x * 100) / 100, r5 = (x) => Math.round(x * 1e5) / 1e5;
 
-export function packCmd(c) { return CMD_KEYS.map((k) => (k === 'fire' || k === 'brake' ? (c[k] ? 1 : 0) : c[k] ?? 0)); }
-export function unpackCmd(a) { const c = {}; CMD_KEYS.forEach((k, i) => { c[k] = k === 'fire' || k === 'brake' ? !!a[i] : a[i]; }); return c; }
+// v2 + fire window (2026-11-30): an input set with a fire window (sim.js inFireWindow) gets it as a 10th element,
+// [[a, b], ...] sim steps; files without it load as before.
+export function packCmd(c) { const v = CMD_KEYS.map((k) => (k === 'fire' || k === 'brake' ? (c[k] ? 1 : 0) : c[k] ?? 0)); return c.fw ? [...v, c.fw.map((r) => [...r])] : v; }
+export function unpackCmd(a) { const c = {}; CMD_KEYS.forEach((k, i) => { c[k] = k === 'fire' || k === 'brake' ? !!a[i] : a[i]; }); if (Array.isArray(a[CMD_KEYS.length])) c.fw = a[CMD_KEYS.length].map((r) => [...r]); return c; }
 // A turn order: one input set, or a list of parts [{ t, cmd }] (sim.js cmdAt). One part is stored as a plain input set.
 export function packOrder(o) { return Array.isArray(o) ? (o.length === 1 ? packCmd(o[0].cmd) : o.map((p) => [p.t, ...packCmd(p.cmd)])) : packCmd(o); }
 export function unpackOrder(a) { return Array.isArray(a[0]) ? a.map(([t, ...c]) => ({ t, cmd: unpackCmd(c) })) : unpackCmd(a); }

@@ -238,6 +238,9 @@ export function cmdAt(order, i) {
   for (let k = 1; k < order.length && stepOf(order[k].t) <= i - 1; k++) c = order[k].cmd;
   return c;
 }
+// Optional fire window on an input set (2026-11-30, FREE brackets / SMART fire): fw = [[a, b], ...] sim steps (1-based,
+// inclusive) of THIS turn in which the fixed guns may fire; the trigger (fire) must still be on. No fw = the whole turn.
+export const inFireWindow = (fw, i) => fw.some(([a, b]) => i >= a && i <= b);
 export const lastCmd = (order) => (Array.isArray(order) ? order[order.length - 1].cmd : order);
 // Predict `frames` states flying `order` (one input set or a list of parts). states[0] is the input state (like Scramble).
 export function predict(s, order, frames = FRAMES_PER_TURN + 1) {
@@ -353,7 +356,7 @@ export function resolveTurn(world, cmds) {
           }
           n.ta[k] = [az, el];
           if (trigger && n.wt[k] <= 0) { fireRound(n, mount, w, turretPos(n, mount), turretDir(n, mount, az, el), bullets, len(sub(aimAt, turretPos(n, mount)))); n.wt[k] = 1 / w.rate; }
-        } else if (c.fire && n.wt[k] <= 0) {
+        } else if (c.fire && (!c.fw || inFireWindow(c.fw, i)) && n.wt[k] <= 0) {
           fireRound(n, mount, w, add(n.pos, qrot(n.q, mount.at)), fwdOf(n.q), bullets);
           n.wt[k] = 1 / w.rate;
         }
