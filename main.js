@@ -1190,7 +1190,7 @@ function endReplay() {
       `<button id="btnWatch">Watch replay</button> <button id="btnRestart">Play again</button> <button id="btnMenu2">Menu</button> <button id="btnExport" title="Save this match as a small file you can share (for AI tuning)">Export match</button>`;
     bn.style.display = 'block';
     document.getElementById('btnRestart').onclick = newGame;
-    document.getElementById('btnMenu2').onclick = showMenu;
+    document.getElementById('btnMenu2').onclick = () => showMenu(true);
     document.getElementById('btnWatch').onclick = startMatchReplay;
     document.getElementById('btnExport').onclick = exportMatch;
   }
@@ -2075,6 +2075,7 @@ function doubleTap(k) {
 }
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return; // typing a value: no hotkeys
+  if (menuOpen()) { if (e.key === 'Escape' && menuCanReturn) hideMenu(); return; } // menu up: no game hotkeys (Space used to commit behind it)
   if (e.key === 'Alt' || e.altKey) { e.preventDefault(); if (!FINE.alt) { FINE.alt = true; setFine(); } } // Alt = FINE (and keep Alt+D etc. from the browser)
   if (e.key === 'Alt') return;
   const k = e.key.toLowerCase();
@@ -2177,25 +2178,30 @@ function exportMatch() {
   console.log(`[export] ${r.name} ${(r.bytes / 1024).toFixed(1)} KB`);
   return r;
 }
-function showMenu() {
+const menuOpen = () => document.getElementById('menu').style.display === 'flex';
+let menuCanReturn = false;
+function hideMenu() { document.getElementById('menu').style.display = 'none'; }
+function showMenu(fromMatch = false) {
   const el = document.getElementById('menu');
+  menuCanReturn = fromMatch === true; held.clear();
   const opt = (obj, cur) => Object.entries(obj).map(([k, v]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${typeof v === 'string' ? v : k[0].toUpperCase() + k.slice(1) + ' (' + v + ' m apart)'}</option>`).join('');
   el.innerHTML = `<div class="mbox"><div class="mtitle">TURNFIGHTER</div><div class="msub">pick a mission</div>
     <div class="mcards">${Object.entries(SCENARIOS).map(([k, sc]) => `<button class="mcard ${k === scenarioKey ? 'on' : ''}" data-k="${k}"><b>${sc.name}</b><span>${sc.blurb}</span></button>`).join('')}</div>
     <div class="mopts"><label>Approach <select id="mApproach"><option value="random">Random</option>${opt(APPROACHES, match.approach)}</select></label>
     <label>Distance <select id="mDistance">${opt(DISTANCES, match.distance)}</select></label>
     <label>Map <select id="mMap">${Object.entries(MAPS).filter(([k, mp]) => !mp.hidden || k === mapOf(match)).map(([k, mp]) => `<option value="${k}" ${k === mapOf(match) ? 'selected' : ''} title="${mp.blurb}">${mp.name}</option>`).join('')}</select></label></div>
-    <button class="go" id="mStart">START</button> <button id="mLoad" title="Watch a match file someone exported (or drop the file on the page)">Load replay</button>${recorder?.rec.turns.length ? ` <button id="mExport" title="Save the match in progress as a small file you can share (for AI tuning)">Export current match (${recorder.rec.turns.length} turns)</button>` : ''}</div>`;
+    ${menuCanReturn ? '<button class="go" id="mBack" title="Close the menu and carry on with your match (Esc)">BACK TO MATCH</button> ' : ''}<button class="go" id="mStart">START</button> <button id="mLoad" title="Watch a match file someone exported (or drop the file on the page)">Load replay</button>${recorder?.rec.turns.length ? ` <button id="mExport" title="Save the match in progress as a small file you can share (for AI tuning)">Export current match (${recorder.rec.turns.length} turns)</button>` : ''}</div>`;
   el.querySelectorAll('.mcard').forEach((b) => b.onclick = () => { scenarioKey = b.dataset.k; el.querySelectorAll('.mcard').forEach((x) => x.classList.toggle('on', x === b)); });
   el.querySelector('#mExport')?.addEventListener('click', exportMatch);
   el.querySelector('#mLoad').onclick = pickReplayFile;
+  el.querySelector('#mBack')?.addEventListener('click', hideMenu);
   el.querySelector('#mStart').onclick = () => {
     match.approach = el.querySelector('#mApproach').value; match.distance = el.querySelector('#mDistance').value; match.map = el.querySelector('#mMap').value; match.seed = null;
     el.style.display = 'none'; newGame();
   };
   el.style.display = 'flex';
 }
-document.getElementById('btnMenu').onclick = showMenu;
+document.getElementById('btnMenu').onclick = () => showMenu(true);
 
 newGame();
 if (!URLP.get('scenario')) showMenu(); // straight into a match only from a deep link like ?scenario=intercept
