@@ -263,6 +263,63 @@ function setStick(st, p) {
 const coastLine = makeLine(PAL.you.proj, 0.5, true);        // selected ship
 const foeCoastLine = makeLine(PAL.foe.proj, 0.35, true);    // its target
 const velLine = makeLine(0x9fe39f, 0.7);
+// High speed (user 2026-11-29): warn when stopping from the end of your plan takes more than 2 turns of full brake.
+// The sim's own brake autopilot (sim.js brakeCommand, cmd.brake) is run from the plan's end state until the ship is
+// below STOP.SPEED, so it's what pressing BRAKE next turn would really do. In the world: the brake path from the end
+// of your plan, a tick where 2 turns run out and a bar where you'd stop, labelled "STOP 2.6T" (FUI / phase line).
+// On the HUD: an Evangelion-style caution panel (hard frame, condensed type, hazard stripes inside the panel).
+// SHOW: turns from which the stop marker shows; CAUTION / WARN: amber panel / red panel; MAX: give up (turns);
+// SPEED: m/s counted as stopped (the brake eases off near zero, so the last metres per second take long).
+const STOP = { SHOW: 1, CAUTION: 1.5, WARN: 2, MAX: 8, SPEED: 1, BAR: 30 };
+const brakeLine = makeLine(PAL.you.proj, 0.3);              // end of plan -> 2-turn point (or stop)
+const overLine = makeLine(PAL.foe.proj, 0.85, true);        // past 2 turns -> stop point
+const stopBar = makeLine(PAL.you.proj, 0.9), twoTick = makeLine(PAL.foe.proj, 0.9);
+for (const o of [brakeLine, overLine, stopBar, twoTick]) o.visible = false;
+let stopInfo = null;
+function computeStop() {
+  if (!plan?.g) return null;
+  const N = S.FRAMES_PER_TURN, cmdB = { ...S.neutralControls(), brake: true }, pts = [plan.g.pos];
+  let cur = plan.g, f = 0, at2 = null;
+  while (f < N * STOP.MAX && S.len(cur.vel) >= STOP.SPEED) {
+    cur = S.step(cur, cmdB); f++;
+    if (f === N * STOP.WARN) at2 = { pos: cur.pos, k: pts.length };
+    if (f % 5 === 0 || (at2 && at2.k === pts.length)) pts.push(cur.pos);
+  }
+  pts.push(cur.pos);
+  return { turns: f / N, stopped: S.len(cur.vel) < STOP.SPEED, pos: cur.pos, pts, at2, speed: S.len(plan.g.vel), dist: S.len(S.sub(cur.pos, plan.g.pos)) };
+}
+function drawStop(show) {
+  const st = show ? stopInfo : null, on = !!st && st.turns >= STOP.SHOW, warn = on && st.turns > STOP.WARN;
+  brakeLine.visible = stopBar.visible = on; overLine.visible = twoTick.visible = warn;
+  const el = document.getElementById('caution');
+  const lvl = !st ? '' : st.turns > STOP.WARN ? 'warn' : st.turns > STOP.CAUTION ? 'caution' : '';
+  el.className = lvl; el.style.display = lvl ? 'block' : 'none';
+  if (lvl) {
+    el.querySelector('.tag').textContent = lvl === 'warn' ? 'WARNING' : 'CAUTION';
+    el.querySelector('.big').textContent = 'HIGH SPEED';
+    el.querySelector('.sub').textContent = `${st.stopped ? st.turns.toFixed(1) : `>${STOP.MAX}`} TURNS TO STOP · ${st.speed.toFixed(0)} M/S · ${st.dist.toFixed(0)} M`;
+  }
+  if (!on) { hideMarker('stopmk'); return; }
+  const cut = warn ? st.at2.k + 1 : st.pts.length;
+  setLine(brakeLine, st.pts.slice(0, cut));
+  if (warn) setLine(overLine, st.pts.slice(st.at2.k));
+  stopBar.material.color.setHex(warn ? PAL.foe.proj : PAL.you.proj);
+  stopFace();
+}
+// bars across the brake path, turned to face the camera (every frame while planning)
+function stopFace() {
+  const st = stopInfo; if (!st || !stopBar.visible) return;
+  const bar = (line, p, w) => {
+    const dir = S.norm(S.sub(st.pos, st.pts[0])), view = S.sub([camera.position.x, camera.position.y, camera.position.z], p);
+    const side = S.scl(S.norm(S.cross(dir, view)), w / 2);
+    setLine(line, [S.sub(p, side), S.add(p, side)]);
+  };
+  bar(stopBar, st.pos, STOP.BAR);
+  if (twoTick.visible) bar(twoTick, st.at2.pos, STOP.BAR * 0.6);
+  const warn = st.turns > STOP.WARN;
+  marker('stopmk', warn ? 'foe' : 'you', `<span style="font:${warn ? 700 : 400} 11px Consolas,monospace;letter-spacing:1px;opacity:${warn ? 1 : 0.7}">STOP ${st.stopped ? st.turns.toFixed(1) : '>' + STOP.MAX}T</span>`, v(st.pos).add(new THREE.Vector3(0, 14, 0)));
+}
+
 const noseLine = makeLine(0xffffff, 0.35);
 // Firing aid = Scramble FiringAid.cs, values from level0: shown in planning while guns are ON.
 const FA = { DEFAULT: 0xff9400, GOOD: 0x0cc003, LINE_LEN: 500, LINE_ALPHA: 0.5, RING_STEP: 5, RING_COUNT: 3, RING_THICK: 0.8, SPIN_HZ: 6 };
@@ -307,6 +364,12 @@ function updateFiringAid(i, dt) {
 }
 const stickGhost = makeStick(PAL.you.stickHi, 0.25), stickFoeGhost = makeStick(PAL.foe.stickHi, 0.2);
 
+// Lollipops: threats only (user 2026-11-29: nothing on your own ribbon). A ring with a stalk down to the y = 0 plane,
+// like the height sticks; used for close passes (and flak bursts). Ring geometry is in the ring's local XY plane.
+const LOLLI = { RING_R: 8 };
+const lolliRingGeo = (() => { const pts = []; for (let i = 0; i <= 32; i++) { const a = i / 32 * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * LOLLI.RING_R, Math.sin(a) * LOLLI.RING_R, 0)); } return new THREE.BufferGeometry().setFromPoints(pts); })();
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+
 // One view per ship: body, end-of-turn ghost, planned ribbon, last-turn ribbon, height stick.
 const views = {};
 function makeView(ship) {
@@ -332,6 +395,351 @@ function spawnFlash(p, ev) { fx.spawn(ev ?? { type: 'hit', pos: p }); }
 // The weapon a ship aims with its nose (first fixed mount), for lead / firing-aid maths.
 function noseWeapon(ship) { const m = ship && S.defOf(ship).mounts.find((x) => x.type === 'fixed'); return S.WEAPONS[m ? m.weapon : 'gun']; }
 const URLP = new URLSearchParams(location.search);
+
+// "Could shoot" lines (docs/DANGER-PLAN.md step 2). You know where every enemy flies this turn (its committed
+// orders drive the ghosts) but not whether it fires. So: a round every 1 / rate s along each enemy's path, as if it
+// were firing, flying straight (rocks stop it). Drawn only when it passes within DANGER.R of one of your planned
+// paths; where a round is within DANGER.CLOSE hit radii of your ship at the same moment, a red ring on your ribbon.
+// R: draw the part of a round's path within R of your ribbon; RT: only rounds that come within RT of your ship at the
+// same moment (a round crossing your ribbon when you're not there isn't a threat); CLOSE: ring if within CLOSE hit radii.
+const DANGER = { R: +(URLP.get('dangerR') ?? 150), RT: +(URLP.get('dangerRT') ?? 100), CLOSE: 3, RINGS: 8 };
+// Timing (user 2026-11-29: "not all of these lines are going to be a danger at the same time"): everything follows
+// the moving ghost's clock (or the scrub time). A line is faint unless its dangerous moment (closest pass to you) is
+// near the shown time; a bright head marks where each round would be at that time; rings light up when you reach them.
+// NEAR: s within which a line is at its brightest; FADE: s over which it fades; DIM / LIT: faint and brightest line
+// level (display brightness, 0-1); TAIL: faint tail behind each round's head, m (user: a 50 m streak read as a laser;
+// the head is a dot like the real rounds' default look in fx.js, so a predicted round looks like the one it becomes).
+const DANGER_T = { NEAR: 0.15, FADE: 0.25, DIM: 0.28, LIT: 0.6, TAIL: 8 };
+const couldLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0xffffff, vertexColors: true, transparent: true, opacity: 0.8, dashSize: 12, gapSize: 9, depthWrite: false }));
+couldLines.frustumCulled = false; couldLines.visible = false; scene.add(couldLines);
+const couldHeads = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffb0a0, transparent: true, opacity: 0.45, depthWrite: false }));
+couldHeads.frustumCulled = false; couldHeads.visible = false; scene.add(couldHeads);
+const couldDots = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xffb0a0, size: 5, sizeAttenuation: false, transparent: true, depthWrite: false }));
+couldDots.frustumCulled = false; couldDots.visible = false; scene.add(couldDots);
+const FOE_RGB = new THREE.Color(PAL.foe.proj);
+const dangerLevel = (dt) => (dt <= DANGER_T.NEAR ? 1 : Math.max(0, 1 - (dt - DANGER_T.NEAR) / DANGER_T.FADE)); // 1 = now, 0 = not now
+const closeRings = Array.from({ length: DANGER.RINGS }, () => {
+  const r = new THREE.Line(lolliRingGeo, new THREE.LineBasicMaterial({ color: PAL.foe.proj, transparent: true, opacity: 0.9, depthWrite: false })); r.visible = false; scene.add(r);
+  r.userData.stick = makeStick(PAL.foe.stickHi, 0.45); r.userData.stick.visible = false; return r;
+});
+let danger = null; // { segs: [[p, q], ...], close: [{ pos, vel, t, by }] }
+function rockCut(p, d) { // fraction of segment p -> p + d before it enters a rock (1 = clear)
+  const k = S.segmentRock(p, d); if (!k) return 1;
+  const rp = S.sub(p, k.pos), a = S.dot(d, d), b = 2 * S.dot(rp, d), c = S.dot(rp, rp) - k.r * k.r, disc = b * b - 4 * a * c;
+  return disc < 0 ? 1 : Math.max(0, Math.min(1, (-b - Math.sqrt(disc)) / (2 * a)));
+}
+function couldShots() {
+  const DT = S.SCRAMBLE.DT, N = S.FRAMES_PER_TURN, segs = [], close = [], rounds = [];
+  // the selected ship only (all three squadron ribbons together covered the screen); Tab to see another ship's
+  const myPaths = plans[sel] ? [{ id: sel, path: plans[sel], hr: S.defOf(shipById(sel)).hitRadius }] : [];
+  const pts = myPaths.flatMap((me) => me.path.filter((_, j) => j % 3 === 0).map((st) => st.pos)); // your ribbons, sampled
+  const nearYou = (p) => pts.some((q) => Math.abs(p[0] - q[0]) < DANGER.R && Math.abs(p[1] - q[1]) < DANGER.R && Math.abs(p[2] - q[2]) < DANGER.R && S.len(S.sub(p, q)) < DANGER.R);
+  for (const s of world.ships) {
+    const path = projs[s.id];
+    if (!path || s.team === 'a' || s.hp <= 0) continue;
+    const mk = S.defOf(s).mounts.findIndex((x) => x.type === 'fixed'); if (mk < 0) continue;
+    const m = S.defOf(s).mounts[mk], w = S.WEAPONS[m.weapon], fires = [];
+    // the sim's trigger timer exactly (sim.js:333, 356): tick down, fire when it reaches 0, reset to 1 / rate
+    let wt = s.wt?.[mk] ?? 0;
+    for (let f = 1; f <= N; f++) { wt = Math.max(0, wt - DT); if (wt <= 0) { fires.push(f); wt = 1 / w.rate; } }
+    for (const f of fires) {
+      const st = path[f], p0 = S.add(st.pos, S.qrot(st.q, m.at)), vel = S.add(st.vel, S.scl(S.fwdOf(st.q), w.speed));
+      const life = w.life * rockCut(p0, S.scl(vel, w.life)), end = S.add(p0, S.scl(vel, life)), d = S.sub(end, p0), dd = S.dot(d, d);
+      const round = { by: s.id, f, p0, vel, life, tc: null }; rounds.push(round);
+      let threat = false;
+      for (const me of myPaths) {
+        let best = null; // same moment: the round vs your ship at that frame (this turn only)
+        for (let j = f; j <= N && (j - f) * DT <= life; j++) {
+          const gap = S.len(S.sub(S.add(p0, S.scl(vel, (j - f) * DT)), me.path[j].pos));
+          if (!best || gap < best.gap) best = { gap, j };
+        }
+        if (!best || best.gap > DANGER.RT) continue;
+        threat = true; round.tc = best.j * DT; // its dangerous moment: closest pass to you
+        if (best.gap < DANGER.CLOSE * me.hr) close.push({ pos: me.path[best.j].pos, vel: me.path[best.j].vel, t: best.j * DT, by: s.id, on: me.id, gap: best.gap });
+      }
+      if (!threat) continue;
+      // draw only the stretches of the round's path that pass within R of your ribbon (sampled every ~15 m)
+      const nS = Math.max(1, Math.ceil(Math.sqrt(dd) / 15));
+      let run = null;
+      for (let q = 0; q <= nS; q++) {
+        const p = S.add(p0, S.scl(d, q / nS));
+        if (nearYou(p)) { if (!run) run = [p, p]; else run[1] = p; }
+        else if (run) { segs.push({ a: run[0], b: run[1], round }); run = null; }
+      }
+      if (run) segs.push({ a: run[0], b: run[1], round });
+    }
+  }
+  // one ring per ship per 0.25 s window (the closest pass in it), closest first
+  close.sort((a, b) => a.gap - b.gap);
+  const kept = [];
+  for (const c of close) if (!kept.some((k) => k.on === c.on && Math.abs(k.t - c.t) < 0.25)) kept.push(c);
+  const drawn = [...new Set(segs.map((sg) => sg.round))];
+  return { segs, close: kept.slice(0, DANGER.RINGS), rounds, drawn };
+}
+let dangerShown = false;
+function drawDanger(show) {
+  dangerShown = show;
+  couldLines.visible = show && !!danger?.segs.length;
+  couldHeads.visible = couldDots.visible = couldLines.visible;
+  closeRings.forEach((r, k) => {
+    const c = show && danger?.close[k]; r.visible = r.userData.stick.visible = !!c; if (!c) return;
+    r.position.set(c.pos[0], c.pos[1], c.pos[2]); r.scale.setScalar(1.4); setStick(r.userData.stick, c.pos);
+    const dir = v(c.vel); if (dir.lengthSq() > 1e-6) r.quaternion.setFromUnitVectors(Z_AXIS, dir.normalize());
+  });
+  for (let k = 0; k < DANGER.RINGS; k++) if (!show || !danger?.close[k]) hideMarker('close' + k);
+  drawPreview(show);
+  if (!couldLines.visible) return;
+  couldLines.geometry.dispose();
+  const g = new THREE.BufferGeometry().setFromPoints(danger.segs.flatMap((sg) => [v(sg.a), v(sg.b)]));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(danger.segs.length * 6), 3));
+  couldLines.geometry = g; couldLines.computeLineDistances();
+  couldHeads.geometry.dispose();
+  couldHeads.geometry = new THREE.BufferGeometry(); couldHeads.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(Math.max(1, danger.drawn.length) * 6), 3));
+  couldDots.geometry.dispose();
+  couldDots.geometry = new THREE.BufferGeometry(); couldDots.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(Math.max(1, danger.drawn.length) * 3), 3));
+  dangerTime(plan ? plan.movingIndex * S.SCRAMBLE.DT : 0);
+}
+// Every frame while planning: t = the time the moving / scrub ghost shows.
+function dangerTime(t) {
+  if (!dangerShown) return;
+  previewTime(t);
+  if (!danger) return;
+  if (couldLines.visible) {
+    const col = couldLines.geometry.attributes.color.array;
+    danger.segs.forEach((sg, k) => {
+      // display level from DIM to LIT; vertex colours are linear, so undo the display gamma (^2.2) or "faint" isn't faint
+      const L = (DANGER_T.DIM + (DANGER_T.LIT - DANGER_T.DIM) * dangerLevel(Math.abs(t - sg.round.tc))) ** 2.2;
+      for (let e = 0; e < 2; e++) col.set([FOE_RGB.r * L, FOE_RGB.g * L, FOE_RGB.b * L], k * 6 + e * 3);
+    });
+    couldLines.geometry.attributes.color.needsUpdate = true;
+    // heads: a short tracer streak where each drawn round would be at time t (fired by then, still flying), for the
+    // rounds whose dangerous moment is near t
+    const pos = couldHeads.geometry.attributes.position.array; let n = 0;
+    for (const r of danger.drawn) {
+      const age = t - r.f * S.SCRAMBLE.DT;
+      if (age < 0 || age > r.life || Math.abs(t - r.tc) > DANGER_T.NEAR + DANGER_T.FADE) continue;
+      const head = S.add(r.p0, S.scl(r.vel, age)), back = Math.min(DANGER_T.TAIL, age * S.len(r.vel));
+      pos.set(S.sub(head, S.scl(S.norm(r.vel), back)), 6 * n); pos.set(head, 6 * n + 3); couldDots.geometry.attributes.position.array.set(head, 3 * n); n++;
+    }
+    couldHeads.geometry.setDrawRange(0, 2 * n); couldHeads.geometry.attributes.position.needsUpdate = true;
+    couldDots.geometry.setDrawRange(0, n); couldDots.geometry.attributes.position.needsUpdate = true;
+  }
+  danger.close.forEach((c, k) => {
+    const L = dangerLevel(Math.abs(t - c.t)), r = closeRings[k];
+    r.material.opacity = 0.25 + 0.7 * L; r.scale.setScalar(1.4 * (1 + 0.25 * (L === 1 ? 1 : 0)));
+    marker('close' + k, 'foe', `<span style="font:${L === 1 ? 600 : 400} 11px Consolas,monospace;opacity:${0.45 + 0.55 * L}">${c.t.toFixed(1)}</span>`, v(c.pos).add(new THREE.Vector3(0, LOLLI.RING_R * 1.4 + 6, 0)));
+  });
+}
+// Flak + rounds already in flight (docs/DANGER-PLAN.md step 4). A short while after an edit, the real turn is run once
+// with everyone's orders, except that every AI ship's guns are off (so it never shows whether they fire). Turrets fire
+// on their own, so the flak shells and bursts in that run are exactly what will happen with your current plan (they
+// aim at the nearest of your ships and fuse at its range). Rounds already flying at the start of the turn are known
+// too: drawn solid (tracked). Same filters and clock as the could-shoot lines: selected ship, nearby, by time.
+const FLAK_COL = 0xffb23b, PREVIEW_DELAY = 120, BURSTS = 10;
+const flakLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: FLAK_COL, transparent: true, opacity: 0.6, dashSize: 8, gapSize: 7, depthWrite: false }));
+flakLines.frustumCulled = false; flakLines.visible = false; scene.add(flakLines);
+const flakDots = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xffd08a, size: 7, sizeAttenuation: false, transparent: true, depthWrite: false }));
+flakDots.frustumCulled = false; flakDots.visible = false; scene.add(flakDots);
+flakDots.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * 64), 3));
+const trackLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false }));
+trackLines.frustumCulled = false; trackLines.visible = false; scene.add(trackLines);
+const trackDots = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xffb0a0, size: 5, sizeAttenuation: false, transparent: true, depthWrite: false }));
+trackDots.frustumCulled = false; trackDots.visible = false; scene.add(trackDots);
+trackDots.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * 256), 3));
+// a burst: one camera-facing ring of the blast radius with an X at the burst point, and a stalk to the plane
+// (three rings as a wire sphere filled the screen when a burst was near the camera)
+const burstX = new THREE.BufferGeometry().setFromPoints([[-1, -1], [1, 1], [-1, 1], [1, -1]].map(([x, y]) => new THREE.Vector3(x * 0.25 * LOLLI.RING_R, y * 0.25 * LOLLI.RING_R, 0)));
+const burstMarks = Array.from({ length: BURSTS }, () => {
+  const g = new THREE.Group(), mat = new THREE.LineBasicMaterial({ color: FLAK_COL, transparent: true, opacity: 0.8, depthWrite: false });
+  g.add(new THREE.Line(lolliRingGeo, mat), new THREE.LineSegments(burstX, mat));
+  g.visible = false; scene.add(g); g.userData = { mat, stick: makeStick(FLAK_COL, 0.45) }; g.userData.stick.visible = false; return g;
+});
+let preview = null, previewTimer = null;
+function schedulePreview() { clearTimeout(previewTimer); previewTimer = setTimeout(runPreview, PREVIEW_DELAY); }
+const gunsOff = (o) => (Array.isArray(o) ? o.map((p) => ({ t: p.t, cmd: { ...p.cmd, fire: false } })) : { ...o, fire: false });
+function runPreview() {
+  if (phase !== 'planning' || gameOver || !world || !plans[sel]) { preview = null; drawPreview(dangerShown); return; }
+  const t0 = performance.now(), c = {};
+  for (const s of mine()) c[s.id] = orderOf(s.id);
+  for (const [id, o] of Object.entries(aiPlan?.turn === turn ? aiPlan.cmds : {})) c[id] = gunsOff(o);
+  const r = S.resolveTurn(world, c), DT = S.SCRAMBLE.DT, me = plans[sel];
+  const seen = new Map(); // bid -> { f0, from, f1, to, kind, team }
+  r.hist.forEach((h, i) => { for (const b of h.bullets) { const e = seen.get(b.bid); if (e) { e.f1 = i; e.to = b.pos; } else seen.set(b.bid, { f0: i, from: b.pos, f1: i, to: b.pos, kind: b.kind, team: b.team }); } });
+  const nearMe = (p, i) => S.len(S.sub(p, me[Math.min(i, me.length - 1)].pos));
+  // flak bursts near the selected ship at that moment (or hitting it), with each shell's path from where it was fired
+  const bursts = [];
+  for (const e of r.events) {
+    if (e.type !== 'burst' || shipById(e.by)?.team === 'a') continue;
+    const sh = seen.get(e.bid), d = nearMe(e.pos, e.frame), hit = e.hits.find((h) => h.on === sel);
+    if (d > DANGER.R && !hit) continue;
+    bursts.push({ pos: e.pos, t: e.frame * DT, from: sh?.from ?? e.pos, t0: (sh?.f0 ?? e.frame) * DT, dmg: hit?.damage ?? 0, gap: d, bid: e.bid });
+  }
+  // shells fired this turn that burst NEXT turn (user 2026-11-29: "I spend a turn advancing, then the next turn there's
+  // an aoe I can't avoid"). Next turn starts from each ship's last inputs, so run it once more with everyone holding
+  // them (AI guns off, as above): where and when those shells burst if you keep your current controls - the time fuse
+  // was set when fired, the proximity fuse can set one off earlier if you fly near it (a first try that assumed you
+  // coast was 31-46 m and 0.1 s off on 3 of 6 shells for exactly that reason). t = 2.3 + time into next turn.
+  const TT = (me.length - 1) * DT, flying = new Set(r.world.bullets.filter((b) => b.kind === 'flak' && b.team !== 'a').map((b) => b.bid));
+  if (flying.size) {
+    const c2 = {};
+    for (const [id, o] of Object.entries(c)) c2[id] = { ...S.lastCmd(o) };
+    const r2 = S.resolveTurn(r.world, c2), me2 = r2.hist.map((h) => h.ships.find((x) => x.id === sel)?.pos);
+    for (const e of r2.events) {
+      if (e.type !== 'burst' || !flying.has(e.bid) || !me2[e.frame]) continue;
+      const gap = S.len(S.sub(e.pos, me2[e.frame])), hit = e.hits.find((h) => h.on === sel);
+      if (gap > DANGER.R && !hit) continue;
+      const sh = seen.get(e.bid);
+      bursts.push({ pos: e.pos, t: TT + e.frame * DT, from: sh?.from ?? e.pos, t0: (sh?.f0 ?? 0) * DT, dmg: hit?.damage ?? 0, next: e.frame * DT, gap, bid: e.bid });
+    }
+  }
+  bursts.sort((a, b) => a.gap - b.gap);
+  // enemy rounds already flying at the start of the turn (tracked): their real path this turn, if they come near you
+  const tracked = [], tsegs = [], pts = me.filter((_, j) => j % 3 === 0).map((st) => st.pos);
+  const nearRib = (q) => pts.some((r) => S.len(S.sub(q, r)) < DANGER.R);
+  for (const b of world.bullets) {
+    if (b.team === 'a' || b.kind === 'flak') continue;
+    const e = seen.get(b.bid), end = e ? e.f1 : 0, to = e ? e.to : b.pos;
+    let best = 1e9, tc = 0;
+    for (let i = 0; i <= end; i++) { const d = nearMe(S.add(b.pos, S.scl(b.vel, i * DT)), i); if (d < best) { best = d; tc = i * DT; } }
+    if (best > DANGER.RT) continue;
+    const tr = { from: b.pos, to, vel: b.vel, t1: end * DT, tc, bid: b.bid }; tracked.push(tr);
+    const d = S.sub(to, b.pos), nS = Math.max(1, Math.ceil(S.len(d) / 15)); let run = null;
+    for (let q = 0; q <= nS; q++) { const x = S.add(b.pos, S.scl(d, q / nS)); if (nearRib(x)) { if (!run) run = [x, x]; else run[1] = x; } else if (run) { tsegs.push({ a: run[0], b: run[1], tr }); run = null; } }
+    if (run) tsegs.push({ a: run[0], b: run[1], tr });
+  }
+  preview = { turn, bursts: bursts.slice(0, BURSTS), tracked, tsegs, ms: performance.now() - t0, shells: [...seen.values()].filter((x) => x.kind === 'flak').length };
+  drawPreview(dangerShown);
+}
+function drawPreview(show) {
+  const p = show && preview?.turn === turn ? preview : null;
+  flakLines.visible = flakDots.visible = !!p?.bursts.length;
+  trackLines.visible = !!p?.tsegs.length; trackDots.visible = !!p?.tracked.length;
+  burstMarks.forEach((g, k) => {
+    const b = p?.bursts[k]; g.visible = g.userData.stick.visible = !!b;
+    if (!b) { hideMarker('burst' + k); return; }
+    g.position.set(...b.pos); g.scale.setScalar(S.WEAPONS.flak.blast / LOLLI.RING_R); setStick(g.userData.stick, b.pos);
+  });
+  if (!p) return;
+  flakLines.geometry.dispose(); flakLines.geometry = new THREE.BufferGeometry().setFromPoints(p.bursts.flatMap((b) => [v(b.from), v(b.pos)])); flakLines.computeLineDistances();
+  trackLines.geometry.dispose(); trackLines.geometry = new THREE.BufferGeometry().setFromPoints(p.tsegs.flatMap((sg) => [v(sg.a), v(sg.b)]));
+  trackLines.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(Math.max(1, p.tsegs.length) * 6), 3));
+  previewTime(plan ? plan.movingIndex * S.SCRAMBLE.DT : 0);
+}
+function previewTime(t) {
+  const p = preview?.turn === turn ? preview : null;
+  if (!p) return;
+  const fp = flakDots.geometry.attributes.position.array; let n = 0;
+  p.bursts.forEach((b, k) => {
+    const L = dangerLevel(Math.abs(t - b.t)), g = burstMarks[k];
+    g.userData.mat.opacity = 0.2 + 0.75 * L; g.quaternion.copy(camera.quaternion);
+    if (t >= b.t0 && t <= b.t && n < 64) { const u = b.t > b.t0 ? (t - b.t0) / (b.t - b.t0) : 1; fp.set(S.add(b.from, S.scl(S.sub(b.pos, b.from), u)), 3 * n++); }
+    const lab = b.next != null ? `next turn ${b.next.toFixed(1)}${b.dmg ? ` <b>−${b.dmg.toFixed(1)} HP</b> if you hold` : ''}`
+      : `${b.t.toFixed(1)}${b.dmg ? ` <b>−${b.dmg.toFixed(1)} HP</b>` : ''}`;
+    marker('burst' + k, 'flakmk', `<span style="font:${L === 1 ? 600 : 400} 11px Consolas,monospace;color:#ffb23b;opacity:${0.45 + 0.55 * L}">${lab}</span>`, v(b.pos).add(new THREE.Vector3(0, S.WEAPONS.flak.blast + 8, 0)));
+  });
+  flakDots.geometry.setDrawRange(0, n); flakDots.geometry.attributes.position.needsUpdate = true;
+  if (p.tsegs.length) {
+    const col = trackLines.geometry.attributes.color.array; // solid (tracked = real), brighter than the could-shoot lines
+    p.tsegs.forEach((sg, k) => { const L = (0.4 + 0.5 * dangerLevel(Math.abs(t - sg.tr.tc))) ** 2.2; for (let e = 0; e < 2; e++) col.set([FOE_RGB.r * L, FOE_RGB.g * L, FOE_RGB.b * L], k * 6 + e * 3); });
+    trackLines.geometry.attributes.color.needsUpdate = true;
+  }
+  const tp = trackDots.geometry.attributes.position.array; let m = 0;
+  for (const b of p.tracked) if (t <= b.t1 && m < 256) tp.set(S.add(b.from, S.scl(b.vel, t)), 3 * m++);
+  trackDots.geometry.setDrawRange(0, m); trackDots.geometry.attributes.position.needsUpdate = true;
+}
+// Tracked during the turn (docs/DANGER-PLAN.md step 5). While a turn plays, every real enemy round that comes near
+// the selected ship (same filters as planning: within RT of it at the same moment, drawn only within R of its path)
+// gets a solid line from where it is now to where it really ends this turn (hit, expiry, turn end); flak shells get
+// an amber line to their real burst and the blast ring. A round shows only once it has been fired. The dashed
+// "could shoot" lines stay until the moment their round would have been fired: fired -> the solid line takes over;
+// not fired -> the dashed line fades out.
+const LIVE_MAX = 512, LIVE_FADE = 0.35; // segments; s for an unfired prediction to fade
+const liveLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false }));
+liveLines.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(LIVE_MAX * 6), 3));
+liveLines.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(LIVE_MAX * 6), 3));
+liveLines.frustumCulled = false; liveLines.visible = false; scene.add(liveLines);
+const FLAK_RGB = new THREE.Color(FLAK_COL);
+let live = null; // { rounds: [{ f0, f1, from, to, tc, flak, runs: [[ua, ub]], burst }], could: { segs, fired } | null }
+function startLive(r, withCould) {
+  const hist = r.hist, DT = S.SCRAMBLE.DT, me = hist.map((h) => h.ships.find((x) => x.id === sel)?.pos);
+  if (!me[0]) { live = null; return; }
+  const seen = new Map();
+  hist.forEach((h, i) => { for (const b of h.bullets) { const e = seen.get(b.bid); if (e) { e.f1 = i; e.to = b.pos; } else seen.set(b.bid, { f0: i, f1: i, from: b.pos, to: b.pos, vel: b.vel, kind: b.kind, team: b.team, owner: b.owner }); } });
+  const bursts = new Map(r.events.filter((e) => e.type === 'burst').map((e) => [e.bid, e]));
+  const pts = me.filter((_, j) => j % 3 === 0);
+  const nearRib = (q) => pts.some((p) => Math.abs(p[0] - q[0]) < DANGER.R && Math.abs(p[1] - q[1]) < DANGER.R && Math.abs(p[2] - q[2]) < DANGER.R && S.len(S.sub(p, q)) < DANGER.R);
+  const rounds = [];
+  for (const [bid, e] of seen) {
+    if (e.team === 'a') continue;
+    const flak = e.kind === 'flak', bu = flak ? bursts.get(bid) : null;
+    let tc;
+    if (flak) { // bursts near you at that moment (or hitting you), as in the preview
+      if (!bu) continue;
+      if (S.len(S.sub(bu.pos, me[Math.min(bu.frame, me.length - 1)])) > DANGER.R && !bu.hits.some((h) => h.on === sel)) continue;
+      tc = bu.frame * DT;
+    } else {
+      let best = 1e9; tc = 0;
+      for (let i = e.f0; i <= e.f1; i++) { const d = S.len(S.sub(S.add(e.from, S.scl(e.vel, (i - e.f0) * DT)), me[i])); if (d < best) { best = d; tc = i * DT; } }
+      if (best > DANGER.RT) continue;
+    }
+    const to = bu ? bu.pos : e.to, d = S.sub(to, e.from), nS = Math.max(1, Math.ceil(S.len(d) / 15)), runs = []; let run = null;
+    for (let q = 0; q <= nS; q++) { const u = q / nS; if (nearRib(S.add(e.from, S.scl(d, u)))) { if (!run) run = [u, u]; else run[1] = u; } else if (run) { runs.push(run); run = null; } }
+    if (run) runs.push(run);
+    // flak: the whole shell path (the burst ring shows where it ends); rounds: only the stretches near you
+    rounds.push({ f0: e.f0, f1: bu ? bu.frame : e.f1, from: e.from, to, tc, flak, runs: flak ? [[0, 1]] : runs.filter((x) => x[1] > x[0]), burst: bu, dmg: bu?.hits.find((h) => h.on === sel)?.damage ?? 0 });
+  }
+  // which predicted rounds were really fired: same shooter, same step (a real round is in hist from its fire step)
+  const fired = new Set([...seen.values()].filter((e) => e.kind !== 'flak').map((e) => `${e.owner}@${e.f0}`));
+  live = { rounds, could: withCould && danger?.segs.length ? { segs: danger.segs, fired } : null, bursts: rounds.filter((x) => x.burst).slice(0, BURSTS) };
+  if (live.could) { // reuse the planning geometry; heads, dots and rings are predictions of where you'd be hit: off
+    couldLines.visible = true; couldHeads.visible = couldDots.visible = false;
+  }
+  liveLines.visible = true;
+}
+function stopLive() {
+  live = null; liveLines.visible = false;
+  burstMarks.forEach((g, k) => { g.visible = g.userData.stick.visible = false; hideMarker('burst' + k); });
+}
+function liveTime(fT) {
+  if (!live) return;
+  const DT = S.SCRAMBLE.DT, t = fT * DT, pos = liveLines.geometry.attributes.position.array, col = liveLines.geometry.attributes.color.array;
+  let n = 0;
+  for (const r of live.rounds) {
+    if (fT < r.f0 || fT > r.f1) continue;
+    const uc = r.f1 > r.f0 ? (fT - r.f0) / (r.f1 - r.f0) : 1, rgb = r.flak ? FLAK_RGB : FOE_RGB;
+    const L = (0.4 + 0.5 * dangerLevel(Math.abs(t - r.tc))) ** 2.2, d = S.sub(r.to, r.from);
+    for (const [ua, ub] of r.runs) {
+      if (ub <= uc || n >= LIVE_MAX) continue;
+      pos.set(S.add(r.from, S.scl(d, Math.max(ua, uc))), 6 * n); pos.set(S.add(r.from, S.scl(d, ub)), 6 * n + 3);
+      for (let e = 0; e < 2; e++) col.set([rgb.r * L, rgb.g * L, rgb.b * L], 6 * n + 3 * e);
+      n++;
+    }
+  }
+  liveLines.geometry.setDrawRange(0, 2 * n); liveLines.geometry.attributes.position.needsUpdate = liveLines.geometry.attributes.color.needsUpdate = true;
+  // blast rings: from when the shell is fired until a moment after it bursts
+  burstMarks.forEach((g, k) => {
+    const b = live.bursts[k], on = b && t >= b.f0 * DT && t <= b.tc + 0.4;
+    g.visible = g.userData.stick.visible = !!on;
+    if (!on) { hideMarker('burst' + k); return; }
+    const L = dangerLevel(Math.abs(t - b.tc));
+    g.position.set(...b.to); g.scale.setScalar(S.WEAPONS.flak.blast / LOLLI.RING_R); g.quaternion.copy(camera.quaternion); setStick(g.userData.stick, b.to);
+    g.userData.mat.opacity = 0.2 + 0.75 * L;
+    marker('burst' + k, 'flakmk', `<span style="font:${L === 1 ? 600 : 400} 11px Consolas,monospace;color:#ffb23b;opacity:${0.45 + 0.55 * L}">${b.tc.toFixed(1)}${b.dmg ? ` <b>−${b.dmg.toFixed(1)} HP</b>` : ''}</span>`, v(b.to).add(new THREE.Vector3(0, S.WEAPONS.flak.blast + 8, 0)));
+  });
+  // predictions: as in planning until their fire moment; then gone if fired (the solid line took over), fading if not
+  const c = live.could;
+  if (c) {
+    const cc = couldLines.geometry.attributes.color.array;
+    c.segs.forEach((sg, k) => {
+      const tf = sg.round.f * DT, wasFired = c.fired.has(`${sg.round.by}@${sg.round.f}`);
+      let L = DANGER_T.DIM + (DANGER_T.LIT - DANGER_T.DIM) * dangerLevel(Math.abs(t - sg.round.tc));
+      if (t >= tf) L = wasFired ? 0 : L * Math.max(0, 1 - (t - tf) / LIVE_FADE);
+      L = L ** 2.2;
+      for (let e = 0; e < 2; e++) cc.set([FOE_RGB.r * L, FOE_RGB.g * L, FOE_RGB.b * L], k * 6 + e * 3);
+    });
+    couldLines.geometry.attributes.color.needsUpdate = true;
+  }
+}
 // bomber defence preset under test (tuning.js); ?bombers=old plays the previous bombers
 const BOMBER_PRESET = URLP.get('bombers') !== 'old';
 if (BOMBER_PRESET) applyBomberPreset();
@@ -386,11 +794,12 @@ function newGame() {
   console.log(`[match] ${scenarioKey}, approach ${matchInfo.approach}, distance ${match.distance}, map ${matchInfo.map}, seed ${seed}, rocks ${matchInfo.rocks.length}`);
   world.ships.forEach(makeView);
   cmds = {}; lastCmds = {}; targets = {}; aiTargets = {}; aiMem = {};
-  for (const s of world.ships) { lastCmds[s.id] = { ...S.neutralControls(), main: 0.3 }; if (commandable(s)) cmds[s.id] = [{ t: 0, cmd: { ...lastCmds[s.id] } }]; }
+  // turn 1: ships you command start with the main throttle at 0 (user 2026-11-29; was 30%); AI-flown ships keep 30%
+  for (const s of world.ships) { lastCmds[s.id] = { ...S.neutralControls(), main: commandable(s) ? 0 : 0.3 }; if (commandable(s)) cmds[s.id] = [{ t: 0, cmd: { ...lastCmds[s.id] } }]; }
   for (const k of Object.keys(partSel)) delete partSel[k];
   turn = 1; phase = 'planning'; lastResult = null; replay = null; gameOver = null; plan = null; matchLog = []; mr = null; aiPlan = null;
   planAI();
-  document.getElementById('mrbar').style.display = 'none';
+  document.getElementById('mrbar').style.display = 'none'; document.getElementById('cockpit').classList.remove('mr');
   document.getElementById('banner').style.display = 'none';
   select(mine()[0]?.id, true);
   placeShips(world.ships);
@@ -444,6 +853,7 @@ function recomputePlan() {
     if (commandable(s)) plans[s.id] = S.predict(s, orderOf(s.id));
     else projs[s.id] = S.predict(s, (aiPlan?.turn === turn && aiPlan.cmds[s.id]) || lastCmds[s.id]);
   }
+  danger = couldShots(); schedulePreview();
   const ghost = plans[sel];
   if (!ghost) { plan = null; drawPlans(); return; }
   const tgt = targetShip(), foeProj = tgt ? projs[tgt.id] : null;
@@ -478,6 +888,8 @@ function drawPlans() {
   }
   youMoving.visible = coastLine.visible = stickGhost.visible = show && !!plan;
   foeCoastLine.visible = stickFoeGhost.visible = show && !!plan?.fg;
+  drawDanger(show);
+  stopInfo = show ? computeStop() : null; drawStop(show);
   if (!plan) return;
   setLine(coastLine, [plan.g.pos, S.add(plan.g.pos, S.scl(plan.g.vel, S.SCRAMBLE.TURN_SIM_TIME))]);
   setStick(stickGhost, plan.g.pos);
@@ -487,7 +899,7 @@ function setPlanVisible(on) {
   if (!on) {
     for (const o of [youMoving, coastLine, foeCoastLine, stickGhost, stickFoeGhost]) o.visible = false;
     for (const vw of Object.values(views)) vw.rib.visible = vw.ghost.visible = false;
-    setFiringAidVisible(false);
+    setFiringAidVisible(false); drawDanger(false); drawStop(false);
   } else drawPlans();
 }
 function placeShips(ships) {
@@ -549,11 +961,11 @@ function commitTurn() {
 }
 function startReplay(r) {
   phase = 'replay'; replay = { r, t: 0, firedEvents: new Set() };
-  setPlanVisible(false);
+  setPlanVisible(false); startLive(r, !replayingOld); // replaying an old turn: this turn's predictions don't apply
   document.getElementById('cockpit').classList.add('locked');
 }
 function endReplay() {
-  replay = null;
+  replay = null; stopLive(); couldLines.visible = false;
   const r = lastResult;
   if (!replayingOld) matchLog.push({ hist: r.hist, events: r.events, turn });
   for (const s of world.ships) setRibbon(views[s.id].hist, r.hist.map((h) => h.ships.find((x) => x.id === s.id)), 3, s.team === 'a' ? PAL.you.hist : PAL.foe.hist, s.hp > 0 ? 0.3 : 0.12);
@@ -606,15 +1018,15 @@ function startMatchReplay() {
   mr = { frames, events, turnStart, ids, follow: ids.includes(sel) ? sel : ids[0], t: 0, playing: true, lastI: -1 };
   phase = 'matchReplay';
   document.getElementById('banner').style.display = 'none';
-  setPlanVisible(false); document.getElementById('cockpit').style.display = 'none'; // the replay bar takes its place
+  setPlanVisible(false); document.getElementById('cockpit').classList.add('mr'); // the replay bar takes the controls' place
   const bar = document.getElementById('mrbar'), slider = document.getElementById('mrSlider');
-  slider.max = frames.length - 1; slider.value = 0; bar.style.display = 'flex';
+  slider.max = frames.length - 1; slider.value = 0; bar.style.display = 'flex'; fitView();
   for (const vw of Object.values(views)) setRibbon(vw.hist, [], 1, 0, 0);
 }
 function exitMatchReplay() {
-  if (loadedReplay) { loadedReplay = null; mr = null; document.getElementById('mrbar').style.display = 'none'; document.getElementById('cockpit').style.display = ''; newGame(); showMenu(); return; }
+  if (loadedReplay) { loadedReplay = null; mr = null; document.getElementById('mrbar').style.display = 'none'; document.getElementById('cockpit').classList.remove('mr'); newGame(); showMenu(); return; }
   mr = null; phase = 'planning';
-  document.getElementById('mrbar').style.display = 'none'; document.getElementById('cockpit').style.display = '';
+  document.getElementById('mrbar').style.display = 'none'; document.getElementById('cockpit').classList.remove('mr'); fitView();
   // back to how the match ended
   for (const [id, vw] of Object.entries(views)) { const sh = shipById(id); vw.mesh.visible = vw.stick.visible = !!sh && sh.hp > 0; }
   placeShips(world.ships); setBullets(world.bullets);
@@ -887,8 +1299,8 @@ function syncControls(actual) {
   setReadout('vStrafe', numSpan('strafe'));
   setReadout('vStick', `pitch ${numSpan('pitch')}   roll ${numSpan('roll')}`);
   setReadout('vYaw', numSpan('yaw'));
-  const bg = document.getElementById('btnGuns'); bg.textContent = cmd.fire ? 'GUNS: FIRE' : 'GUNS: HOLD'; bg.classList.toggle('on', cmd.fire);
-  const bb = document.getElementById('btnBrake'); bb.textContent = cmd.brake ? 'BRAKE: ON' : 'BRAKE (B)'; bb.classList.toggle('brake', !!cmd.brake);
+  const bg = document.getElementById('btnGuns'); bg.innerHTML = cmd.fire ? 'GUNS<br>FIRE' : 'GUNS<br>HOLD'; bg.classList.toggle('on', cmd.fire);
+  const bb = document.getElementById('btnBrake'); bb.innerHTML = cmd.brake ? 'BRAKE<br>ON' : 'BRAKE'; bb.classList.toggle('brake', !!cmd.brake);
   document.getElementById('cockpit').classList.toggle('braking', !!cmd.brake);
 }
 // ---- typed values: click a readout number, type a percentage (decimals OK), Enter / click away applies, Esc cancels ----
@@ -1085,6 +1497,9 @@ function updateCamera(dt, a, b) {
   const k = 1 - Math.exp(-dt * 10);
   cam.pos.lerp(desiredPos, k); cam.tgt.lerp(desiredTgt, k); cam.up.lerp(desiredUp, k).normalize();
   camera.position.copy(cam.pos); camera.up.copy(cam.up); camera.lookAt(cam.tgt);
+  // refresh the camera's matrices NOW: three.js only does it inside render(), so HUD markers projected after this
+  // (drawHud) used last frame's camera and trailed their ships by one frame while it turned (user 2026-11-29)
+  camera.updateMatrixWorld();
 }
 
 // ---------------- HUD markers ----------------
@@ -1096,23 +1511,68 @@ function marker(id, cls, html, worldPos, opts = {}) {
   const p = worldPos.clone().project(camera);
   const behind = p.z > 1;
   let x = (p.x * 0.5 + 0.5) * innerWidth, y = (-p.y * 0.5 + 0.5) * innerHeight;
-  let onScreen = !behind && x > 0 && x < innerWidth && y > 0 && y < innerHeight;
+  // the console covers the bottom of the screen: a contact behind it counts as off-screen (edge marker above it)
+  const ck = document.getElementById('cockpit'), floor = ck && ck.offsetParent ? ck.getBoundingClientRect().top - 24 : innerHeight - 40;
+  let onScreen = !behind && x > 0 && x < innerWidth && y > 0 && y < floor + 24;
   if (!onScreen && opts.clampEdge) {
     // push to the screen edge, pointing the right way
     let dx = x - innerWidth / 2, dy = y - innerHeight / 2;
     if (behind) { dx = -dx; dy = -dy; }
     const s = Math.min((innerWidth / 2 - 40) / Math.abs(dx || 1e-6), (innerHeight / 2 - 40) / Math.abs(dy || 1e-6));
     x = innerWidth / 2 + dx * s; y = innerHeight / 2 + dy * s;
+    if (y > floor) y = floor; // keep edge markers above the console
+    // several contacts off the same edge: stack them one line apart instead of on top of each other
+    for (let k = 0; k < 12 && edgeTaken.some((r) => Math.abs(r.x - x) < 130 && Math.abs(r.y - y) < 24); k++) y += y > innerHeight / 2 ? -24 : 24;
+    edgeTaken.push({ x, y });
     const ang = Math.atan2(dy, dx) * 180 / Math.PI;
-    el.innerHTML = `<span style="display:inline-block;transform:rotate(${ang}deg)">➤</span> ${opts.edgeLabel ?? ''}`;
+    setMk(el, `${opts.edgeHtml ?? ''}<span style="display:inline-block;transform:rotate(${Math.round(ang / 5) * 5}deg)">➤</span> ${opts.edgeHtml ? '' : opts.edgeLabel ?? ''}`, null);
     el.style.display = 'block';
   } else if (!onScreen) { el.style.display = 'none'; return; }
-  else { el.innerHTML = html; el.style.display = 'block'; }
-  el.style.left = `${x}px`; el.style.top = `${y}px`;
+  else { setMk(el, html, opts.staff); el.style.display = 'block'; }
+  el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+}
+// Markers follow the 3D view every frame. Rebuilding their HTML (an SVG each) every frame made them trail and stutter
+// behind the canvas while the camera moved (user 2026-11-29), so: content is written only when it changes, position
+// is a transform (no layout or repaint), and the contact symbol's movement staff turns by CSS rotation.
+function setMk(el, html, staff) {
+  if (el._html !== html) { el.innerHTML = html; el._html = html; el._staff = el.querySelector('.staff'); }
+  if (el._staff) {
+    if (staff == null) el._staff.style.display = 'none';
+    else { el._staff.style.display = ''; el._staff.style.transform = `rotate(${(staff * 180 / Math.PI).toFixed(1)}deg)`; }
+  }
 }
 function hideMarker(id) { if (markers[id]) markers[id].style.display = 'none'; }
 
+// Contact symbols (docs/STYLE.md section 6; user 2026-11-29). MIL-STD-2525 air tracks: the identity frame with its
+// bottom open (friend = dome, hostile = tent), a role letter inside (F fighter, B bomber; ours, the standard has
+// icons), a direction-of-movement staff (screen direction of the ship's velocity), and a label. Selected = thick frame
+// + yellow (focus) corner brackets; target = thick frame in a box; ghost = dashed and faded. Drawn as a small inline
+// SVG in the screen marker, lifted SYM.LIFT px so it sits above the ship instead of on it.
+const SYM = { LIFT: 30, STAFF: 20 };
+function contactSym(o) {
+  const col = o.team === 'a' ? '#3990FF' : '#FF394B', big = o.role === 'B', w = big ? 20 : 14, sw = o.sel || o.tgt ? 3 : 2;
+  const frame = o.team === 'a' ? `M${-w},8 L${-w},0 A${w},${big ? 16 : 14} 0 0 1 ${w},0 L${w},8` : `M${-w},8 L${-w},-2 L0,-16 L${w},-2 L${w},8`;
+  let g = `<path d="${frame}" fill="none" stroke="${col}" stroke-width="${sw}"${o.ghost ? ' stroke-dasharray="4 3"' : ''}/>`;
+  g += `<text y="5" text-anchor="middle" font-size="13" fill="${o.sel || o.tgt ? '#fff' : col}">${big ? 'B' : 'F'}</text>`;
+  if (o.sel) g += `<path d="M-${w + 8},-24 l0,-6 6,0 M${w + 8},-24 l0,-6 -6,0 M-${w + 8},14 l0,6 6,0 M${w + 8},14 l0,6 -6,0" fill="none" stroke="#ffd84a" stroke-width="1.5"/>`;
+  if (o.tgt) g += `<rect x="-${w + 8}" y="-24" width="${2 * w + 16}" height="40" fill="none" stroke="${col}" stroke-width="1.5"/>`;
+  const svg = `<svg width="${o.inline ? 40 : 96}" height="${o.inline ? 32 : 64}" viewBox="${o.inline ? '-24 -20 48 38' : '-48 -36 96 64'}" style="display:block;overflow:visible">${g}</svg>`;
+  const lab = `<span class="symlab" style="color:${o.sel || o.tgt ? '#fff' : col}">${o.label}</span>`;
+  if (o.inline) return `<span style="display:inline-flex;align-items:center;gap:2px;vertical-align:middle;opacity:${o.dim ? 0.35 : 1}">${svg}${lab}</span>`;
+  const staff = o.ghost ? '' : `<i class="staff" style="width:${w + SYM.STAFF}px;background:linear-gradient(90deg,transparent ${w}px,${col} ${w}px)"></i>`;
+  return `<div class="sym" style="transform:translateY(-${SYM.LIFT}px);opacity:${o.ghost ? 0.55 : o.dim ? 0.35 : 1}">${lab}<div class="symf">${svg}${staff}</div></div>`;
+}
+// screen direction of a ship's velocity (radians, y down), or null if it's barely moving or off to the side of view
+function screenDir(st) {
+  if (S.len(st.vel) < 1) return null;
+  const p = v(st.pos).project(camera), q = v(S.add(st.pos, S.scl(S.norm(st.vel), 60))).project(camera);
+  if (p.z > 1 || q.z > 1) return null;
+  const dx = (q.x - p.x) * innerWidth, dy = -(q.y - p.y) * innerHeight;
+  return Math.hypot(dx, dy) < 2 ? null : Math.atan2(dy, dx);
+}
+let edgeTaken = []; // screen-edge markers placed this frame (marker() stacks them)
 function drawHud(states, a, b) {
+  edgeTaken = [];
   // ship markers left over from ships not in this frame (a previous match's ships, escaped bombers) are hidden
   const here = new Set(states.map((st) => 'ship_' + st.id));
   for (const id of Object.keys(markers)) if (id.startsWith('ship_') && !here.has(id)) hideMarker(id);
@@ -1121,8 +1581,9 @@ function drawHud(states, a, b) {
     if (st.hp <= 0 && phase !== 'replay') { hideMarker(id); continue; }
     const isSel = st.id === sel, isTgt = b && st.id === b.id;
     const range = a ? S.len(S.sub(st.pos, a.pos)) : 0;
-    if (st.team === 'a') marker(id, 'you', `<span style="font-size:${isSel ? 12 : 10}px">${isSel ? '▶ ' : ''}${st.name}</span>`, v(st.pos).add(new THREE.Vector3(0, 11, 0)), { clampEdge: isSel, edgeLabel: st.name });
-    else marker(id, 'foe', `${isTgt ? '[ ◇ ]' : '◇'}<br><span style="font-size:11px">${st.name} ${range.toFixed(0)} m</span>`, v(st.pos), { clampEdge: true, edgeLabel: `${st.name} ${range.toFixed(0)} m${isTgt ? ' (target)' : ''}` });
+    const o = { team: st.team, role: S.defOf(st).role === 'bomber' ? 'B' : 'F', sel: isSel && st.team === 'a', tgt: !!isTgt, dim: st.hp <= 0,
+      label: st.team === 'a' ? `${st.name} ${S.len(st.vel).toFixed(0)}` : `${st.name} ${Math.round(range / 10) * 10}${isTgt ? ' TGT' : ''}` };
+    marker(id, st.team === 'a' ? 'you' : 'foe', contactSym(o), v(st.pos), { clampEdge: st.team !== 'a' || isSel, edgeHtml: contactSym({ ...o, inline: true }), staff: screenDir(st) });
   }
   if (!a) { ['pro', 'retro', 'nose', 'ghostEnd', 'foeEnd'].forEach(hideMarker); return; }
   const sp = S.len(a.vel);
@@ -1134,8 +1595,9 @@ function drawHud(states, a, b) {
   if (phase === 'planning' && plan?.rockHit && !gameOver) marker('rockwarn', 'foe', `<span style="font-size:12px">⚠ ROCK −${plan.rockHit.damage.toFixed(1)} HP</span>`, v(plan.rockHit.pos), { clampEdge: true, edgeLabel: `⚠ ROCK IMPACT −${plan.rockHit.damage.toFixed(1)} HP` });
   else hideMarker('rockwarn');
   if (phase === 'planning' && plan && !gameOver) {
-    marker('ghostEnd', 'you', `<span style="font-size:10px">${a.name} +2.3s</span>`, v(plan.g.pos).add(new THREE.Vector3(0, 9, 0)));
-    if (plan.fg && b) marker('foeEnd', 'foe', `<span style="font-size:10px">${b.name} +2.3s?</span>`, v(plan.fg.pos).add(new THREE.Vector3(0, -12, 0))); else hideMarker('foeEnd');
+    // ghosts at the end of the turn: dashed, faded (predicted); the enemy's is its real committed path (main.js planAI)
+    marker('ghostEnd', 'you', contactSym({ team: 'a', role: S.defOf(a).role === 'bomber' ? 'B' : 'F', ghost: true, label: `${a.name} +2.3` }), v(plan.g.pos));
+    if (plan.fg && b) marker('foeEnd', 'foe', contactSym({ team: b.team, role: S.defOf(b).role === 'bomber' ? 'B' : 'F', ghost: true, label: `${b.name} +2.3` }), v(plan.fg.pos)); else hideMarker('foeEnd');
   } else { hideMarker('ghostEnd'); hideMarker('foeEnd'); }
 }
 
@@ -1178,6 +1640,17 @@ function drawTopbar() {
   ph.textContent = phase === 'matchReplay' ? 'MATCH REPLAY' : phase === 'planning' ? 'PLANNING' : replayingOld ? 'REPLAY (last turn)' : 'TURN RUNNING';
   ph.style.color = phase === 'planning' ? '#9fe39f' : '#ffd84a';
   document.getElementById('btnCommit').disabled = phase !== 'planning' || !!gameOver;
+  drawLamps();
+}
+// master caution lamps: off / amber / red, only while planning (they describe this plan)
+function drawLamps() {
+  const pl = phase === 'planning' && !gameOver && plan, pv = pl && preview?.turn === turn ? preview : null;
+  const lamp = (id, lvl, blink = false) => { const el = document.getElementById(id); el.classList.toggle('red', lvl === 'red'); el.classList.toggle('amber', lvl === 'amber'); el.classList.toggle('blink', blink && lvl === 'red'); };
+  const st = pl ? stopInfo : null;
+  lamp('anSpd', st && st.turns > STOP.WARN ? 'red' : st && st.turns > STOP.CAUTION ? 'amber' : '', true);
+  lamp('anFlak', pv?.bursts.some((b) => b.next == null && b.dmg > 0) ? 'red' : '');
+  lamp('anNext', pv?.bursts.some((b) => b.next != null && b.dmg > 0) ? 'amber' : '');
+  lamp('anRock', pl && plan.rockHit ? 'red' : '');
 }
 
 // ---------------- keys ----------------
@@ -1193,6 +1666,13 @@ function applyHeldKeys(dt) {
   if (held.has('shift')) cmd.main += step; if (held.has('control')) cmd.main -= step; // main throttle
   cmd.main = clamp(cmd.main, 0, 1);
   cmd.pitch = clamp(cmd.pitch, -1, 1); cmd.roll = clamp(cmd.roll, -1, 1); cmd.yaw = clamp(cmd.yaw, -1, 1); onCmdChanged();
+}
+// Double-tap a control key (W S A D Q E, Shift / Ctrl) = that control all the way in that direction (user 2026-11-29)
+const DOUBLE_TAP_MS = 300, lastTap = {};
+function doubleTap(k) {
+  const now = performance.now(), hit = now - (lastTap[k] ?? -1e9) < DOUBLE_TAP_MS;
+  lastTap[k] = hit ? -1e9 : now; // a third tap starts over
+  return hit;
 }
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return; // typing a value: no hotkeys
@@ -1222,12 +1702,12 @@ addEventListener('keydown', (e) => {
   else if ('wasdqe'.includes(k) && k.length === 1) {
     if (!e.repeat && phase === 'planning') { // a tap always moves one step, even if released before the next frame
       const st = KEY_TAP, d = { w: ['pitch', -st], s: ['pitch', st], a: ['roll', -st], d: ['roll', st], q: ['yaw', -st * YAW_KEY_FACTOR], e: ['yaw', st * YAW_KEY_FACTOR] }[k];
-      cmd[d[0]] = clamp(cmd[d[0]] + d[1], -1, 1); onCmdChanged();
+      cmd[d[0]] = doubleTap(k) ? Math.sign(d[1]) : clamp(cmd[d[0]] + d[1], -1, 1); onCmdChanged();
     }
     held.add(k);
   }
   else if (k === 'shift' || k === 'control') { // main throttle: continuous while held, like the stick keys
-    if (!e.repeat && phase === 'planning') nudge('main', k === 'shift' ? KEY_TAP : -KEY_TAP, 0, 1);
+    if (!e.repeat && phase === 'planning') { if (doubleTap(k)) { cmd.main = k === 'shift' ? 1 : 0; onCmdChanged(); } else nudge('main', k === 'shift' ? KEY_TAP : -KEY_TAP, 0, 1); }
     held.add(k);
   }
 });
@@ -1250,6 +1730,7 @@ function frame(now) {
     states = hist[i0].ships.map((h) => interpState(h, hist[i1].ships.find((x) => x.id === h.id) ?? h, u));
     setBullets(hist[i0].bullets);
     for (const ev of replay.r.events) if (ev.frame <= i0 && !replay.firedEvents.has(ev)) { replay.firedEvents.add(ev); spawnFlash(ev.pos, ev); }
+    liveTime(fT);
     placeShips(states);
     for (const st of states) {   // growing trails
       const trail = hist.slice(0, i0 + 1).map((h) => h.ships.find((x) => x.id === st.id)).concat([st]);
@@ -1263,7 +1744,7 @@ function frame(now) {
     // while you hover the ribbon or the turn bar (scrub) it stops there instead
     const n = plan.ghost.length, u = ((clockT / S.SCRAMBLE.TURN_SIM_TIME) % 1 + 1) % 1, i = scrub ? clamp(scrub.i, 0, n - 1) : clamp(Math.floor(u * (n - 1)), 0, n - 1);
     placeMesh(youMoving, plan.ghost[i]);
-    plan.movingIndex = i;
+    plan.movingIndex = i; dangerTime(i * S.SCRAMBLE.DT); stopFace();
     // scrubbing: every ghost (yours and the enemy's) at that moment; otherwise at the end of the turn
     for (const s of world.ships) { const vw = views[s.id], path = plans[s.id] ?? projs[s.id]; if (path && vw?.ghost.visible) placeMesh(vw.ghost, path[scrub ? Math.min(scrub.i, path.length - 1) : path.length - 1]); }
   }
@@ -1315,4 +1796,4 @@ if (!URLP.get('scenario')) showMenu(); // straight into a match only from a deep
 cam.snapQ = true;
 requestAnimationFrame(frame);
 // debug handle for automated checks
-window.__tf = { cutAt: (t) => cutAt(t), removeCut: (k) => removeCut(k), moveCut: (k, t) => moveCut(k, t), selectPart: (k) => selectPart(k), get partSel() { return partSel; }, get scrub() { return scrub; }, get aiPlan() { return aiPlan; }, get lastFoeGap() { return lastFoeGap; }, get projs() { return projs; }, exportMatch, get recorder() { return recorder; }, get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, loadReplayFile, get loadedReplay() { return loadedReplay; }, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };
+window.__tf = { get danger() { return danger; }, dangerObjs: { couldLines, couldHeads, couldDots }, get preview() { return preview; }, get live() { return live; }, get stopInfo() { return stopInfo; }, liveLines, runPreview, dangerTime, cutAt: (t) => cutAt(t), removeCut: (k) => removeCut(k), moveCut: (k, t) => moveCut(k, t), selectPart: (k) => selectPart(k), get partSel() { return partSel; }, get scrub() { return scrub; }, get aiPlan() { return aiPlan; }, get lastFoeGap() { return lastFoeGap; }, get projs() { return projs; }, exportMatch, get recorder() { return recorder; }, get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, loadReplayFile, get loadedReplay() { return loadedReplay; }, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };

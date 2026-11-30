@@ -9,17 +9,16 @@
   #view { position:absolute; inset:0; }
   canvas { display:block; }
   #hud { position:absolute; inset:0; pointer-events:none; }
-  .mk { position:absolute; transform:translate(-50%,-50%); white-space:nowrap; font-weight:600; text-shadow:0 0 3px #000; }
+  .mk { position:absolute; left:0; top:0; transform:translate(-50%,-50%); will-change:transform; white-space:nowrap; font-weight:600; text-shadow:0 0 3px #000; }
   .mk.foe { color:var(--foe); }
+  .mk .sym { display:flex; flex-direction:column; align-items:center; }
+  .mk .symf { position:relative; } .mk .staff { position:absolute; left:48px; top:36px; height:2px; margin-top:-1px; transform-origin:0 50%; }
+  .mk .symlab { font:400 11px Bahnschrift,'Arial Narrow',sans-serif; font-stretch:condensed; letter-spacing:1px; white-space:nowrap; }
   .mk.you { color:var(--you); }
   .mk.pro { color:#9fe39f; } .mk.retro { color:#e3c19f; } .mk.lead { color:#ffd84a; } .mk.nose { color:#fff; }
-  #topbar { position:absolute; top:8px; left:50%; transform:translateX(-50%); display:flex; gap:14px; align-items:center; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 12px; pointer-events:auto; }
-  #topbar b { color:#fff; }
   .hp { display:inline-flex; gap:3px; vertical-align:middle; }
   .hp i { width:10px; height:10px; border-radius:2px; display:inline-block; }
   #phase { font-weight:700; letter-spacing:1px; }
-  #leftcol { position:absolute; top:52px; left:10px; display:flex; flex-direction:column; gap:6px; max-width:300px; }
-  #roster { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
   #roster .rh { font-size:10px; letter-spacing:1px; color:#8394a8; margin-bottom:2px; } #roster .rh span { color:#56677c; letter-spacing:0; margin-left:4px; }
   #roster .rr { display:flex; align-items:center; gap:6px; padding:3px 4px; border-radius:4px; cursor:pointer; border:1px solid transparent; white-space:nowrap; }
   #roster .rr:hover { background:#1a2533; }
@@ -30,17 +29,28 @@
   #roster .hpbar { display:inline-block; width:42px; height:7px; background:#2a3646; border-radius:2px; overflow:hidden; vertical-align:middle; } #roster .hpbar i { display:block; height:100%; }
   #roster .tg { color:#9aabbf; font-size:11px; } #roster .foe .tg { color:#ff8b8b; }
   #roster .warn { color:#ffd84a; font-size:11px; } #roster .fire { color:#ff9a5a; font-size:10px; font-weight:700; }
-  #info { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:8px 10px; min-width:210px; line-height:1.55; }
   #info .k { color:#7d8ea3; display:inline-block; width:112px; }
   #info .good { color:#9fe39f; } #info .bad { color:#ff8b8b; }
-  #help { position:absolute; top:52px; right:10px; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:8px 10px; line-height:1.6; color:#9aabbf; max-width:260px; }
+  #help { position:absolute; top:10px; right:10px; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:8px 10px; line-height:1.6; color:#9aabbf; max-width:260px; }
   #help kbd { background:#1d2733; border:1px solid #34445a; border-radius:3px; padding:0 4px; color:#dce7f3; font:11px Consolas,monospace; }
   #help.hide { display:none; }
+  /* High-speed caution panel (Evangelion-style: hard frame, condensed type, hazard stripes inside the panel) */
+  #caution { position:absolute; top:12px; left:50%; transform:translateX(-50%); display:none; pointer-events:none; z-index:5;
+    font-family:Bahnschrift,"Arial Narrow","Roboto Condensed",sans-serif; font-stretch:condensed; }
+  #caution .box { display:flex; align-items:stretch; border:2px solid currentColor; background:#0b0707d8; box-shadow:0 0 12px #0008; }
+  #caution .stripe { width:18px; background:repeating-linear-gradient(-45deg, currentColor 0 5px, transparent 5px 10px); opacity:.85; }
+  #caution .txt { padding:3px 14px 4px; }
+  #caution .tag { display:inline-block; background:currentColor; padding:0 6px; font-size:10px; font-weight:700; letter-spacing:2px; }
+  #caution .tag { color:#0b0707; } #caution.warn .tag { background:#FF394B; } #caution.caution .tag { background:#ffb23b; }
+  #caution .big { font-size:28px; font-weight:700; letter-spacing:4px; line-height:1.05; }
+  #caution .sub { font-size:12px; letter-spacing:2px; opacity:.9; }
+  #caution.caution { color:#ffb23b; } #caution.warn { color:#FF394B; }
+  #caution.warn .stripe { animation:cblink 1.2s steps(1) infinite; } #caution.warn .box { animation:cframe 1.2s steps(1) infinite; }
+  @keyframes cblink { 50% { opacity:.25; } } @keyframes cframe { 50% { border-color:#FF394B50; } }
   #banner { position:absolute; top:40%; left:50%; transform:translate(-50%,-50%); font-size:28px; font-weight:800; letter-spacing:2px; text-shadow:0 0 8px #000; display:none; text-align:center; pointer-events:auto; }
   #banner button { font-size:14px; margin-top:12px; }
   #banner .bnsub { font-size:13px; font-weight:400; letter-spacing:0; color:#c9d6e6; margin-top:6px; }
   #roster .objline { font-size:11px; color:#ffd84a; margin:1px 0 2px; }
-  #mrbar { position:absolute; left:50%; bottom:10px; transform:translateX(-50%); display:none; gap:8px; align-items:center; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 10px; z-index:15; width:min(720px, 94vw); }
   #mrbar input[type=range] { flex:1; min-width:120px; }
   #mrbar #mrInfo { color:#c9d6e6; white-space:nowrap; font-size:12px; }
   #menu { position:absolute; inset:0; display:none; align-items:center; justify-content:center; background:#02030acc; z-index:20; }
@@ -53,14 +63,45 @@
   #menu .mopts { display:flex; gap:14px; justify-content:center; margin-bottom:14px; flex-wrap:wrap; }
   #menu select { margin-left:6px; }
 
+
+  /* ---------- the console ---------- */
+  #cockpit { position:absolute; left:50%; bottom:6px; transform:translateX(-50%); display:flex; flex-direction:column; align-items:stretch;
+    background:#0a0e14f2; border:1px solid #2a3646; padding:0 10px 10px; z-index:12;
+    clip-path:polygon(0 30px, 30% 30px, calc(30% + 22px) 0, calc(70% - 22px) 0, 70% 30px, 100% 30px, 100% 100%, 0 100%); }
+  #cockpit::before { content:""; position:absolute; left:0; right:0; top:30px; height:1px; background:#2a3646; }
+  #cockpit, #cockpit button, #topbar, .mcap, .ctl .lbl { font-family:Bahnschrift,"Arial Narrow","Segoe UI",sans-serif; font-stretch:condensed; }
+  #topbar { height:30px; display:flex; gap:16px; align-items:center; justify-content:center; letter-spacing:1px; font-size:13px; }
+  #topbar b { color:#fff; }
+  #topbar select, #topbar button { font-size:11px; }
+  .crow { display:flex; gap:10px; align-items:stretch; margin-top:8px; }
+  .mcap { font-size:11px; letter-spacing:2px; color:#56677c; margin-bottom:3px; }
+  .mfd { background:#03070b; border:2px solid #1d2938; box-shadow:inset 0 0 0 1px #0f1620; padding:6px 8px; width:230px; overflow:hidden; }
+  #mfdR { width:215px; }
+  #roster, #info { background:none; border:0; padding:0; min-width:0; }
+  #info { line-height:1.45; } #info .k { width:100px; }
+  #ctrls { display:flex; flex-direction:column; gap:10px; }
+  #turnbar { position:relative; left:auto; right:auto; top:auto; height:18px; }
+  .crowc { display:flex; gap:10px; align-items:stretch; }
+  #mrbar { display:none; gap:8px; align-items:center; align-self:center; width:min(640px, 60vw); }
+  #cockpit.mr #ctrls, #cockpit.mr #annun { display:none; }
+  /* master caution: hex status lamps and lit push-buttons */
+  #annun { display:flex; flex-direction:column; align-items:flex-start; padding-top:2px; }
+  .hrow { display:flex; gap:3px; margin-top:-12px; } .hrow.crow-go { margin-top:4px; } /* flat-topped COMMIT doesn't nest into the pointy row above */ .mcap + .hrow { margin-top:0; } .hrow.off { margin-left:28px; }
+  .hx, .hxw { width:54px; height:60px; padding:0; border:0; border-radius:0; display:flex; align-items:center; justify-content:center; text-align:center;
+    font-size:11px; font-style:normal; font-weight:700; line-height:1.1; letter-spacing:1px; background:#141b24; color:#3d4a5a;
+    clip-path:polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+  .hxw { width:111px; clip-path:polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); font-size:14px; letter-spacing:3px; }
+  button.hx { background:#1d2733; color:#c9d6e6; } button.hx:hover { background:#2a394d; }
+  button.hx.on { background:#c8323d; color:#fff; } button.hx.brake { background:#2f8a49; color:#fff; }
+  button.hxw.go { background:#1d4a2a; color:#9fe39f; } button.hxw.go:hover { background:#256136; } button.hxw:disabled { opacity:.4; }
+  .lamp.red { background:#FF394B; color:#0b0707; } .lamp.amber { background:#ffb23b; color:#2a1a02; }
+  .lamp.red.blink { animation:lampblink 1.2s steps(1) infinite; } @keyframes lampblink { 50% { background:#5a141b; color:#ff8b8b; } }
   /* ---------- cockpit panel ---------- */
-  #cockpit { position:absolute; left:50%; bottom:10px; transform:translateX(-50%); display:flex; gap:10px; align-items:stretch; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px 8px; }
   .ctl { display:flex; flex-direction:column; align-items:center; gap:4px; }
   .ctl .lbl { font-size:10px; letter-spacing:1px; color:#8394a8; text-transform:uppercase; }
   .ctl .val { font:12px Consolas,monospace; color:#fff; min-width:44px; text-align:center; }
   .sep { width:1px; background:var(--line); margin:0 2px; }
   /* turn bar (turn cuts): 0-2.3 s, parts as blocks, cuts as handles */
-  #turnbar { position:absolute; left:12px; right:12px; top:-28px; height:18px; }
   #tbTrack { position:relative; height:100%; background:#0b131c; border:1px solid var(--line); border-radius:4px; cursor:crosshair; }
   .tbPart { position:absolute; top:0; bottom:0; background:#1a3047; box-shadow:inset -1px 0 #0b131c; }
   .tbPart.on { background:#2d6496; }
@@ -128,7 +169,6 @@
   .pedals .yawbar { position:absolute; left:8px; right:8px; top:4px; height:6px; background:#05080c; border:1px solid #34445a; border-radius:3px; }
   .pedals .yawbar i { position:absolute; top:-1px; width:6px; height:6px; border-radius:3px; background:#ffd84a; transform:translateX(-50%); }
 
-  .btns { display:flex; flex-direction:column; gap:6px; justify-content:center; }
   button { font:600 12px "Segoe UI",sans-serif; color:#dce7f3; background:#1d2733; border:1px solid #3b4d63; border-radius:5px; padding:6px 10px; cursor:pointer; }
   button:hover { background:#26344a; }
   button.on { background:#5c1d22; border-color:#ff6b74; color:#fff; }
@@ -147,16 +187,7 @@
 <div id="view"></div>
 <div id="hud"></div>
 
-<div id="topbar">
-  <span>Turn <b id="turnNo">1</b></span>
-  <span id="phase">PLANNING</span>
-  <span>Your ships <b id="hpYou" style="color:#3990FF"></b></span>
-  <span>Enemies <b id="hpFoe" style="color:#FF394B"></b></span>
-  <button id="btnMenu" style="padding:3px 8px">Menu</button>
-  <span>Replay speed <select id="replaySpeed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></span>
-</div>
 
-<div id="leftcol"><div id="roster"></div><div id="info"></div></div>
 
 <div id="help">
   <b style="color:#fff">How a turn works</b><br>
@@ -166,20 +197,35 @@
   <kbd>V</kbd> camera on ghost / ship<br>
   <kbd>C</kbd> camera follows ship rotation on / off (off by default) &nbsp; <kbd>T</kbd> look at enemy<br>
   <kbd>RMB</kbd>/<kbd>LMB</kbd> drag in space: orbit &nbsp; wheel: zoom<br>
-  <kbd>W</kbd>/<kbd>S</kbd> hold to push / pull &nbsp; <kbd>A</kbd>/<kbd>D</kbd> hold to roll &nbsp; <kbd>Q</kbd>/<kbd>E</kbd> hold for pedals<br>Pitch and yaw are relative to the ship, not the world.<br>
+  <kbd>W</kbd>/<kbd>S</kbd> hold to push / pull &nbsp; <kbd>A</kbd>/<kbd>D</kbd> hold to roll &nbsp; <kbd>Q</kbd>/<kbd>E</kbd> hold for pedals &nbsp; <kbd>Shift</kbd>/<kbd>Ctrl</kbd> main throttle<br>Double-tap any of these = all the way.<br>Pitch and yaw are relative to the ship, not the world.<br>
   <kbd>B</kbd> brake autopilot (turns and burns to a stop) &nbsp; <kbd>X</kbd> centre stick + pedals &nbsp; <kbd>Z</kbd> zero all throttles &nbsp; <kbd>R</kbd> replay last turn<br>
   Stick: press on the cross and drag; it moves from where it was. Camera on ghost (<kbd>V</kbd>) = 5× finer. Black ticks = last turn.<br>Double-click a control to zero it. Wheel over a control nudges it.<br>
   <kbd>H</kbd> hide this
 </div>
 
+<div id="caution"><div class="box"><i class="stripe"></i><div class="txt"><span class="tag"></span><div class="big"></div><div class="sub"></div></div><i class="stripe"></i></div></div>
 <div id="banner"></div>
 <div id="menu"></div>
 <div id="replayNote" style="position:absolute;left:50%;top:60px;transform:translateX(-50%);display:none;z-index:30;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-size:12px;max-width:90vw"></div>
-<div id="mrbar"><button id="mrPlay">Pause</button><input type="range" id="mrSlider" min="0" max="1" value="0" step="1">
-  <span id="mrInfo"></span><button id="mrPrev" title="Follow previous ship ([ or Shift+Tab)">◀ ship</button><button id="mrNext" title="Follow next ship (] or Tab)">ship ▶</button><button id="mrExit">Exit replay</button></div>
 
+
+<!-- The console (user 2026-11-29: "more of a diegetic design ... the cockpit is probably the best ui element"):
+     one instrument panel - squadron MFD, the flight controls, a master-caution honeycomb (status lights and lit
+     push-buttons), target MFD - with the turn strip on its raised top edge. fitView() scales it to fit. -->
 <div id="cockpit">
-  <div id="turnbar"><div id="tbTrack"></div></div>
+  <div id="topbar">
+  <span>Turn <b id="turnNo">1</b></span>
+  <span id="phase">PLANNING</span>
+  <span>Your ships <b id="hpYou" style="color:#3990FF"></b></span>
+  <span>Enemies <b id="hpFoe" style="color:#FF394B"></b></span>
+  <button id="btnMenu" style="padding:3px 8px">Menu</button>
+  <span>Replay speed <select id="replaySpeed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></span>
+</div>
+  <div class="crow">
+    <div class="mfd" id="mfdL"><div class="mcap">SQDN</div><div id="roster"></div></div>
+    <div id="ctrls">
+      <div id="turnbar"><div id="tbTrack"></div></div>
+      <div class="crowc">
   <div class="ctl"><div class="lbl">Main</div><div class="throttle main" id="thrMain"></div><div class="val" id="vMain"></div></div>
   <div class="ctl"><div class="lbl">Retro</div><div class="throttle retro" id="thrRetro"></div><div class="val" id="vRetro"></div></div>
   <div class="sep"></div>
@@ -188,13 +234,18 @@
   <div class="sep"></div>
   <div class="ctl"><div class="lbl">Stick — pitch / roll (pull back = nose up)</div><div class="cross" id="cross"></div><div class="val" id="vStick"></div></div>
   <div class="ctl"><div class="lbl">Pedals — yaw</div><div class="pedals" id="pedals"></div><div class="val" id="vYaw"></div></div>
-  <div class="sep"></div>
-  <div class="btns">
-    <button id="btnGuns">GUNS: HOLD</button>
-    <button id="btnBrake" title="Autopilot: turn nose or tail onto your direction of travel, then burn to a stop (B)">BRAKE (B)</button>
-    <button id="btnZero">Centre stick (X)</button>
-    <button id="btnZeroThr">Zero throttles (Z)</button>
-    <button id="btnCommit" class="go">COMMIT TURN</button>
+      </div>
+    </div>
+    <div id="mrbar"><button id="mrPlay">Pause</button><input type="range" id="mrSlider" min="0" max="1" value="0" step="1">
+  <span id="mrInfo"></span><button id="mrPrev" title="Follow previous ship ([ or Shift+Tab)">◀ ship</button><button id="mrNext" title="Follow next ship (] or Tab)">ship ▶</button><button id="mrExit">Exit replay</button></div>
+    <div id="annun">
+      <div class="mcap">MASTER CAUTION</div>
+      <div class="hrow"><i class="hx lamp" id="anSpd" title="High speed: more than 1.5 / 2 turns of full brake to stop from the end of this plan">HIGH<br>SPD</i><i class="hx lamp" id="anFlak" title="Flak will hit you this turn with this plan">FLAK</i><i class="hx lamp" id="anRock" title="This plan hits a rock">ROCK</i></div>
+      <div class="hrow off"><i class="hx lamp" id="anNext" title="Flak fired this turn will hit you next turn if you hold these controls">NEXT<br>FLAK</i><button class="hx" id="btnZeroThr" title="Zero all throttles (Z)">ZERO<br>THR</button></div>
+      <div class="hrow"><button class="hx" id="btnGuns">GUNS</button><button class="hx" id="btnBrake" title="Autopilot: turn nose or tail onto your direction of travel, then burn to a stop (B)">BRAKE</button><button class="hx" id="btnZero" title="Centre stick and pedals (X)">CTR<br>STICK</button></div>
+      <div class="hrow off crow-go"><button class="hxw go" id="btnCommit" title="Commit turn (Space)">COMMIT</button></div>
+    </div>
+    <div class="mfd" id="mfdR"><div class="mcap">TGT</div><div id="info"></div></div>
   </div>
 </div>
 

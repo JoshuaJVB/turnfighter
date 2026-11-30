@@ -386,11 +386,13 @@ export function resolveTurn(world, cmds) {
 function fireRound(s, mount, w, pos, dir, bullets, targetRange = null) {
   s.sc = (s.sc ?? 0) + 1;
   const r = rng(hashStr(s.id) ^ Math.imul(s.sc, 2654435761));
-  const base = { owner: s.id, team: s.team, weapon: mount.weapon, age: 0, life: w.life };
+  // bid: this round's id (shooter : shot number [: pellet]), the same in a preview run and the real turn, so the
+  // danger display can match a predicted round to the real one (docs/DANGER-PLAN.md step 3). Display only.
+  const base = { owner: s.id, team: s.team, weapon: mount.weapon, age: 0, life: w.life, bid: `${s.id}:${s.sc}` };
   if (w.kind === 'pellets') {
     for (let p = 0; p < w.pellets; p++) {
       const d = spreadDir(dir, w.cone, r);
-      bullets.push({ ...base, kind: 'gun', damage: w.damage, pos: [...pos], vel: add(s.vel, scl(d, w.speed)) });
+      bullets.push({ ...base, bid: `${base.bid}:${p}`, kind: 'gun', damage: w.damage, pos: [...pos], vel: add(s.vel, scl(d, w.speed)) });
     }
   } else if (w.kind === 'flak') {
     const d = w.spread ? spreadDir(dir, w.spread, r) : dir;
@@ -411,8 +413,8 @@ function flakBurst(b, ships, frame, events) {
     const dmg = flakDamage(b, len(sub(t.pos, b.pos)));
     if (dmg > 0) { t.hp -= dmg; hits.push({ on: t.id, damage: dmg }); events.push({ frame, type: 'hit', on: t.id, by: b.owner, damage: dmg, pos: [...t.pos], flak: true }); }
   }
-  events.push({ frame, type: 'burst', by: b.owner, pos: [...b.pos], hits });
+  events.push({ frame, type: 'burst', by: b.owner, pos: [...b.pos], hits, bid: b.bid });
 }
 function snapshot(ships, bullets) {
-  return { ships: ships.map(cloneShip), bullets: bullets.map((b) => ({ team: b.team, owner: b.owner, weapon: b.weapon, kind: b.kind, pos: [...b.pos], vel: [...b.vel] })) };
+  return { ships: ships.map(cloneShip), bullets: bullets.map((b) => ({ team: b.team, owner: b.owner, weapon: b.weapon, kind: b.kind, pos: [...b.pos], vel: [...b.vel], bid: b.bid })) };
 }
