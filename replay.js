@@ -2,7 +2,7 @@
 // Checks every turn's recorded start state against the re-run; returns per-turn histories for playback.
 // DOM-free: works in Node (checks/replay_check.mjs) and the browser (the future replay viewer).
 import * as S from './sim.js';
-import { buildMatch } from './spawn.js';
+import { buildMatch, arrivals } from './spawn.js';
 import { SCENARIOS } from './data/scenarios.js';
 import { unpackOrder } from './matchrec.js';
 import { applyBomberPreset, resetBomberPreset } from './tuning.js';
@@ -21,6 +21,7 @@ export function replayRecord(rec, { keepHist = false } = {}) {
   let maxErr = 0, worst = null;
   const turns = [];
   for (const t of rec.turns) {
+    for (const e of arrivals(info, t.n, world.ships)) world.ships.push(S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name })); // reinforcements
     // compare the recorded start-of-turn state with the re-run (positions in m, rounded to cm in the record)
     for (const [id, st] of Object.entries(t.s)) {
       const sh = world.ships.find((x) => x.id === id);

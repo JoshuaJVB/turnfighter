@@ -9,7 +9,7 @@
 // Returns { winner: 'a' | 'b' | 'draw', done, turns, title, status, approach, rocks, metrics: { a: {...}, b: {...} } }.
 // Metrics per team (definitions in METRICS below) come from the resolved turns, not from what the AI intended.
 import * as S from './sim.js';
-import { buildMatch } from './spawn.js';
+import { buildMatch, arrivals, pendingWaves } from './spawn.js';
 import { evaluate } from './objectives.js';
 
 const ESCAPE_RADIUS = 200;        // main.js
@@ -55,6 +55,10 @@ export function runMatch({ scenario, seed, rocks = true, map, approach = 'random
   const M = { a: emptyMetrics(), b: emptyMetrics() };
   let res = null, turn;
   for (turn = 1; turn <= maxTurns; turn++) {
+    for (const e of arrivals(m, turn, world.ships)) { // reinforcements (spawn.js)
+      world.ships.push(S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name }));
+      team[e.id] = e.side; last[e.id] = { ...S.neutralControls(), main: 0.3 };
+    }
     const live = (tm) => world.ships.filter((s) => s.team === tm && s.hp > 0);
     const cmds = {};
     for (const me of live('a').concat(live('b'))) {
@@ -82,7 +86,7 @@ export function runMatch({ scenario, seed, rocks = true, map, approach = 'random
     for (const sh of [...world.ships]) {
       if (sh.hp > 0 && exits[sh.id] && S.len(S.sub(sh.pos, exits[sh.id])) <= ESCAPE_RADIUS) { escaped.push(sh); world.ships = world.ships.filter((x) => x.id !== sh.id); }
     }
-    res = evaluate(scenario.objective, world.ships, escaped, m.ships);
+    res = evaluate(scenario.objective, world.ships, escaped, m.ships, pendingWaves(m));
     if (res.done) break;
   }
   const turns = Math.min(turn, maxTurns);
@@ -91,7 +95,7 @@ export function runMatch({ scenario, seed, rocks = true, map, approach = 'random
     const bothGone = scenario.objective === 'attrition' && !world.ships.some((s) => s.hp > 0);
     winner = bothGone ? 'draw' : res.win ? 'a' : 'b';
   }
-  return { winner, done: res.done, turns, title: res.done ? res.title : 'UNFINISHED', status: res.status, approach: m.approach, rocks: m.rocks.length, metrics: finish(M) };
+  return { winner, waves: m.waves, waveIn: m.waveIn ?? {}, done: res.done, turns, title: res.done ? res.title : 'UNFINISHED', status: res.status, approach: m.approach, rocks: m.rocks.length, metrics: finish(M) };
 }
 
 function measureTurn(M, out, team, turn, scBefore, assumedEnd) {

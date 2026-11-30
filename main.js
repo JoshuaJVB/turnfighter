@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import * as S from './sim.js';
 import { planShip } from './ai_zerog.js'; // zero-g pilot draft v2 (beat v1 on held-out seeds: checks/harness/judge_v2_vs_v1.txt)
 import { SCENARIOS } from './data/scenarios.js';
-import { buildMatch, APPROACHES, DISTANCES } from './spawn.js';
+import { buildMatch, arrivals, pendingWaves, APPROACHES, DISTANCES } from './spawn.js';
 import { evaluate } from './objectives.js';
 import { createFx } from './fx.js';
 import { createRecorder, download as downloadMatch, codeHash } from './matchrec.js';
@@ -1180,7 +1180,7 @@ function endReplay() {
       console.log(`[turn ${turn}] ${sh.name} ESCAPED`);
     }
   }
-  const res = evaluate(SCENARIOS[scenarioKey].objective, world.ships, escaped, matchInfo.ships);
+  const res = evaluate(SCENARIOS[scenarioKey].objective, world.ships, escaped, matchInfo.ships, pendingWaves(matchInfo));
   if (!gameOver && res.done) {
     gameOver = res.title;
     recorder?.finish(res, turn);
@@ -1194,7 +1194,9 @@ function endReplay() {
     document.getElementById('btnWatch').onclick = startMatchReplay;
     document.getElementById('btnExport').onclick = exportMatch;
   }
-  turn += replayingOld ? 0 : 1; replayingOld = false;
+  const advanced = !replayingOld;
+  turn += advanced ? 1 : 0; replayingOld = false;
+  if (advanced && !gameOver) arriveWaves();
   phase = 'planning'; planStart = performance.now();
   planAI();
   document.getElementById('cockpit').classList.remove('locked');
@@ -1207,6 +1209,20 @@ function endReplay() {
   syncControls(); recomputePlan(); setPlanVisible(!gameOver); buildRoster();
 }
 let replayingOld = false;
+// reinforcements (spawn.js waves, 2026-11-30) arriving at the start of this turn: they join like everyone else, before
+// the AI plans; yours start with the throttle at 0 like your other ships did on turn 1
+function arriveWaves() {
+  const list = arrivals(matchInfo, turn, world.ships); if (!list.length) return;
+  for (const e of list) {
+    const s = S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name });
+    world.ships.push(s); makeView(s);
+    lastCmds[s.id] = { ...S.neutralControls(), main: commandable(s) ? 0 : 0.3 };
+    if (commandable(s)) cmds[s.id] = [{ t: 0, cmd: { ...lastCmds[s.id] } }];
+  }
+  const ours = list[0].side === 'a';
+  console.log(`[turn ${turn}] reinforcements: ${list.map((e) => e.name).join(', ')} (${ours ? 'yours' : 'enemy'})`);
+  replayNote(`Reinforcements: ${list.length} ${ours ? 'friendly' : 'enemy'} fighters jumped in (${list.map((e) => e.name).join(', ')})`, !ours);
+}
 // ---- full-match replay: all turns back to back. Space = play/pause, timeline scrubs, Tab / [ ] = ship to follow ----
 function startMatchReplay() {
   if (!matchLog.length) return;
@@ -1218,6 +1234,7 @@ function startMatchReplay() {
     for (const e of t.events) events.push({ ...e, frame: e.frame + off });
   });
   const ids = [...new Set(frames.flatMap((f) => f.ships.map((x) => x.id)))];
+  for (const id of ids) if (!views[id]) makeView(frames.find((f) => f.ships.some((x) => x.id === id)).ships.find((x) => x.id === id)); // reinforcements
   mr = { frames, events, turnStart, ids, follow: ids.includes(sel) ? sel : ids[0], t: 0, playing: true, lastI: -1 };
   phase = 'matchReplay';
   document.getElementById('banner').style.display = 'none';
@@ -1317,8 +1334,8 @@ function buildRoster() {
   const el = document.getElementById('roster'); if (!el || !world) return;
   // HP is a number now (flak and pellets will do partial damage): draw it as a bar
   const pips = (hp, col, s) => { const max = S.defOf(s).hp, f = Math.max(0, hp) / max; return `<span class="hpbar" title="${Math.max(0, hp).toFixed(1)} / ${max} HP"><i style="width:${(f * 100).toFixed(0)}%;background:${col}"></i></span>`; };
-  let h = `<div class="rh">${SCENARIOS[scenarioKey].name.toUpperCase()}</div><div class="objline">${evaluate(SCENARIOS[scenarioKey].objective, world.ships, escaped, matchInfo.ships).status}</div>`;
-  h += '<div class="rh" style="margin-top:4px">YOUR FIGHTERS <span>1-3 / Tab / click</span></div>';
+  let h = `<div class="rh">${SCENARIOS[scenarioKey].name.toUpperCase()}</div><div class="objline">${evaluate(SCENARIOS[scenarioKey].objective, world.ships, escaped, matchInfo.ships, pendingWaves(matchInfo)).status}</div>`;
+  h += '<div class="rh" style="margin-top:4px">YOUR FIGHTERS <span>1-5 / Tab / click</span></div>';
   world.ships.filter(commandable).forEach((s, i) => {
     const dead = s.hp <= 0, t = dead ? null : targetShip(s.id);
     const warn = !dead && noNewOrders(s.id);
@@ -2089,7 +2106,7 @@ addEventListener('keydown', (e) => {
   }
   if (k === ' ' || k === 'enter') { e.preventDefault(); commitTurn(); }
   else if (k === 'tab') { e.preventDefault(); cycleSelection(e.shiftKey ? -1 : 1); }
-  else if (['1', '2', '3'].includes(k)) { const m = world.ships.filter(commandable)[+k - 1]; if (m) select(m.id); }
+  else if (['1', '2', '3', '4', '5'].includes(k)) { const m = world.ships.filter(commandable)[+k - 1]; if (m) select(m.id); }
   else if (k === 'f') boresightTarget();
   else if (k === 'g') pullTrigger();
   else if (k === 'm') toggleFireMode();
@@ -2172,7 +2189,7 @@ function frame(now) {
 // ---------------- scenario picker ----------------
 function exportMatch() {
   if (!recorder || !recorder.rec.turns.length) return null;
-  if (!gameOver) recorder.finish(evaluate(SCENARIOS[scenarioKey].objective, world.ships, escaped, matchInfo.ships), turn - 1);
+  if (!gameOver) recorder.finish(evaluate(SCENARIOS[scenarioKey].objective, world.ships, escaped, matchInfo.ships, pendingWaves(matchInfo)), turn - 1);
   recorder.rec.meta.game = CODE;
   const r = downloadMatch(recorder.rec);
   console.log(`[export] ${r.name} ${(r.bytes / 1024).toFixed(1)} KB`);

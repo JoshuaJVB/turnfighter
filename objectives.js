@@ -1,12 +1,12 @@
 // Win / lose rules per scenario objective. Pass marks follow Scramble's Objective rules ("at least half").
 // ships: the live world's ships (dead ones have hp <= 0); escaped: ships that left through their exit;
-// start: the match's starting ship list (for totals).
+// start: the match's starting ship list (for totals). pending: reinforcement waves still to come (spawn.js pendingWaves).
 import { defOf } from './sim.js';
 
 const isBomber = (s) => defOf(s).role === 'bomber';
 const alive = (s) => s.hp > 0;
 
-export function evaluate(objective, ships, escaped, start) {
+export function evaluate(objective, ships, escaped, start, pending = []) {
   const fightersAlive = (team) => ships.filter((s) => s.team === team && alive(s) && !isBomber(s)).length;
   const anyAlive = (team) => ships.filter((s) => s.team === team && alive(s)).length;
   if (objective === 'intercept' || objective === 'escort') {
@@ -33,7 +33,8 @@ export function evaluate(objective, ships, escaped, start) {
     return { done, win, status, title };
   }
   // attrition
-  const a = anyAlive('a'), b = anyAlive('b');
+  // a side with reinforcements still on the way isn't beaten yet
+  const a = anyAlive('a'), b = anyAlive('b'), comes = (tm) => pending.some((w) => w.side === tm);
   const status = `Your ships ${a} · enemy ${b}`;
-  return { done: a === 0 || b === 0, win: a > 0 && b === 0, status, title: a > 0 && b === 0 ? 'ENEMY SQUADRON DESTROYED' : b > 0 ? 'YOUR SQUADRON WAS DESTROYED' : 'BOTH SQUADRONS DESTROYED' };
+  return { done: (a === 0 && !comes('a')) || (b === 0 && !comes('b')), win: a > 0 && b === 0, status, title: a > 0 && b === 0 ? 'ENEMY SQUADRON DESTROYED' : b > 0 ? 'YOUR SQUADRON WAS DESTROYED' : 'BOTH SQUADRONS DESTROYED' };
 }

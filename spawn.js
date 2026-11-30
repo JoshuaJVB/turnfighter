@@ -91,7 +91,59 @@ export function buildMatch(scenario, { approach = 'random', distance = 'medium',
       });
     }
   }
-  return { ships, approach: ap, distance, seed, D, map, rocks: placeTerrain(mapDef ?? MAPS[map] ?? MAPS.open, ships, D, String(seed)) };
+  return { ships, approach: ap, distance, seed, D, map, rocks: placeTerrain(mapDef ?? MAPS[map] ?? MAPS.open, ships, D, String(seed)),
+    waves: planWaves(scenario, seed) };
+}
+
+// ---------- reinforcement waves (2026-11-30, user: "lets try mid-fight reinforcements first") ----------
+// scenario.waves: [{ types, side: 'a' | 'b' | 'random', turn: [lo, hi] }]. The seed picks each wave's side and turn
+// when the match is built (its own stream, so it moves nothing else). WHERE they come in is decided on their turn,
+// from where the fight is then: WAVE.DIST from the middle of every live ship, heading for it, clear of rocks, the
+// arena edge and every ship. Same match + same orders = same arrival, so the game, the harness and replays agree.
+// A wave arriving on turn N is there at the START of turn N (planned like everyone else that turn).
+// Early (user 2026-11-30, "bring the wave in early"): if its side has no live ships left, it comes at the start of
+// the next turn instead, so nobody waits through empty turns. Arrivals are noted on the match (info.waveIn, wave -> turn).
+export const WAVE = { DIST: 1800, SPEED: 60, CLEAR: 900 };
+function planWaves(scenario, seed) {
+  const r = rng(hashStr(String(seed) + ':waves'));
+  return (scenario.waves ?? []).map((w, k) => {
+    const side = w.side === 'random' ? (r() < 0.5 ? 'a' : 'b') : w.side;
+    const [lo, hi] = Array.isArray(w.turn) ? w.turn : [w.turn, w.turn];
+    return { k, side, types: [...w.types], turn: lo + Math.floor(r() * (hi - lo + 1)) };
+  });
+}
+// waves that haven't arrived yet (objectives.js: a side isn't beaten while its reinforcements are on the way)
+export const pendingWaves = (info) => (info.waves ?? []).filter((w) => info.waveIn?.[w.k] == null);
+// the ships (buildMatch entry format) arriving at the start of turn t; ships = every ship in the world now
+export function arrivals(info, t, ships) {
+  const out = [];
+  for (const w of info.waves ?? []) {
+    if (info.waveIn?.[w.k] != null) continue;
+    if (t < w.turn && ships.some((s) => s.team === w.side && s.hp > 0)) continue;
+    (info.waveIn ??= {})[w.k] = t;
+    const live = ships.filter((s) => s.hp > 0), taken = new Set([...info.ships.map((e) => e.id), ...ships.map((s) => s.id), ...out.map((e) => e.id)]);
+    const M = S.scl(live.reduce((acc, s) => S.add(acc, s.pos), [0, 0, 0]), 1 / Math.max(1, live.length));
+    const r = rng(hashStr(`${info.seed}:wave${w.k}`));
+    let best = null;
+    for (let tries = 0; tries < 60; tries++) {
+      const d = [r() * 2 - 1, r() * 2 - 1, r() * 2 - 1]; if (S.len(d) < 0.1 || S.len(d) > 1) continue;
+      const at = S.add(M, S.scl(S.norm(d), WAVE.DIST));
+      const room = Math.min(S.SCRAMBLE.BOUNDS_RADIUS - 300 - S.len(at), ...live.map((s) => S.len(S.sub(s.pos, at)) - WAVE.CLEAR),
+        ...(info.rocks ?? []).map((k) => S.len(S.sub(k.pos, at)) - k.r - 250));
+      if (!best || room > best.room) best = { at, room };
+      if (room > 0) break;
+    }
+    const fwd = S.norm(S.sub(M, best.at)), up = S.norm(S.cross(S.cross(fwd, Math.abs(fwd[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]), fwd));
+    const fq = S.qLookRotation(fwd, up);
+    let n = 0;
+    w.types.forEach((type, j) => {
+      let id; do id = `${w.side}${++n}`; while (taken.has(id));
+      taken.add(id);
+      const pos = S.add(best.at, S.qrot(fq, FIGHTER_V[j % FIGHTER_V.length]));
+      out.push({ id, side: w.side, type, pos, fwd, up, vel: S.scl(fwd, WAVE.SPEED), name: id.toUpperCase(), wave: w.k });
+    });
+  }
+  return out;
 }
 
 // ---------- terrain ----------

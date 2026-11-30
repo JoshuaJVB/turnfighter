@@ -4,17 +4,7 @@ Ideas agreed as worth doing, parked until asked for. Newest at the bottom.
 
 - **Saved replays as a feature.** DONE 2026-11-29: menu "Load replay" (or drop a file on the page) re-runs an
   exported match with `replay.js` and plays it in the full-match replay viewer; warns when the re-run drifts more
-  than 1 m from the file's recorded positions (made with an older game version). Still open: keep old game versions
-  on the Pages site so old replays play exactly after sim/AI changes.
-- **Bug-report logging.** The same export plus the browser console and the turn the player was on, so a bug can be
-  replayed exactly. Bigger task.
-- **Cross-browser determinism check.** Node and Chrome agreed digit for digit on 2026-11-28, but on 2026-11-29 one AI
-  value differed in the 18th decimal (b2 yaw, intercept seed det-b) - engine maths, not game code. Replays are safe
-  (they replay recorded orders); only re-planning the AI across engines can drift. Firefox and
-  Safari are unchecked; `Math.sin/cos` may differ slightly between engines. Replays from those browsers would show it
-  as a start-of-turn mismatch (`node checks/replay_check.mjs file.json`).
-- **Trigger option: fire only when aligned.** One toggle (player and AI alike): during the turn the gun fires only
-  while the nose is within a few degrees of the lead. A light alternative to timeline orders.
+  than 1 m from the file's recorded positions (made with an older game version).
 - **Timeline orders (hesitant).** Change inputs at points along the turn's ribbon (e.g. rotate first half, thrust
   second half). For the player and AI equally, or not at all. Risk: tedious controls.
 - **Structural and systems damage.** Ships have 3 hp today, all-or-nothing. Dig into hit locations and subsystems
@@ -40,4 +30,6 @@ Ideas agreed as worth doing, parked until asked for. Newest at the bottom.
   fights to stay in the arena). Structures and larger ships to attack are the long-term version.
 - **Bombers aren't working well** (user, 2026-11-29). Needs a look before they can anchor objectives.
 - **AI in rocks:** willingness to fight amid rocks, and map measurements for Intercept and Escort.
-- **Small fix:** the bombers log line says "1 shell/s" but the rate is 0.5 (unverified).
+- **Small fix:** the `[bombers]` log line (main.js) says "1440 m flak, 1 shell/s"; preset-2026-11-30f is 3 shells/s, 3.2 s life.
+- Dropped 2026-11-30 (user): the aligned-only trigger (the SMART fire mode covers it), and the infrastructure items
+  (bug-report logging, cross-browser determinism check, keeping old game versions on Pages).

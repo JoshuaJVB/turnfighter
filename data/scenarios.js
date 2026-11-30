@@ -22,6 +22,21 @@ export const SCENARIOS = {
     // playTypes: { shipId: type } = loadout only when a person plays (main.js); AI-vs-AI tests keep the groups' types.
     // (b1 had the shotgun briefly on 2026-11-29; the user took it off: all enemy fighters carry guns.)
   },
+  // mid-fight reinforcements (2026-11-30, user: "lets try mid-fight reinforcements first", against every fight being
+  // the same shape): the 3v3, plus two ENEMY fighters that jump in on turn 5-8 (seeded; spawn.js waves), or the turn
+  // after you wipe out the first three. Always the enemy's (user 2026-11-30: a random side meant a fast win on a
+  // friendly-wave seed never showed a second phase).
+  reinforce3v3: {
+    name: 'Skirmish — Reinforcements',
+    blurb: 'Three fighters each. Partway through, two more enemy fighters jump in. Last squadron flying wins.',
+    objective: 'attrition',
+    groups: [
+      { side: 'a', role: 'main', types: ['fighterShotgun', 'fighter', 'fighter'] },
+      { side: 'b', role: 'main', types: ['fighter', 'fighter', 'fighter'] },
+    ],
+    pilots: { b1: { CTRL_CUTS: 5 }, b2: { CTRL_CUTS: 3 }, b3: { CTRL_CUTS: 1 } },
+    waves: [{ types: ['fighter', 'fighter'], side: 'b', turn: [5, 8] }],
+  },
   intercept: {
     name: 'Intercept',
     blurb: 'Two bombers with a two-fighter escort are crossing the arena. Destroy at least one before they get out. Mind the flak turrets.',
