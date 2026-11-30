@@ -6,7 +6,10 @@ export const WEAPONS = {
     kind: 'gun',
     speed: 1000,   // m/s muzzle, added to ship velocity
     rate: 8,       // rounds/s
-    life: 1.6,     // s  (1.6 km reach)
+    life: 10,      // s: cleanup backstop only (docs/GUN-RANGE.md). Rounds fly until they hit, or no ship is within
+                   //    sim.js CULL.D of them; nothing vanishes at a range (user 2026-11-30)
+    effective: 1600, // m: effective range: how far the AI leads / fires and the scope / could-shoot lines trace
+                     //    (= the old 1.6 s reach, so AI decisions are unchanged)
     damage: 1,     // per hit. Fighters have 3 HP for now, so 3 hits kill, as before.
   },
   // Shotgun: one trigger pull throws a cone of pellets. Pellets keep flying (nothing stops them in space);
@@ -18,7 +21,8 @@ export const WEAPONS = {
     cone: 3,       // half-angle, degrees
     speed: 900,
     rate: 1.5,     // shots/s
-    life: 4,       // s (3.6 km: beyond the 1.5 km arena radius, so effectively forever)
+    life: 10,      // s: cleanup backstop only (see gun)
+    effective: 3600, // m: (= the old 4 s reach)
     damage: 0.35,  // per pellet: 12 pellets = 4.2, a fighter's whole 3 HP if most connect
   },
   // Flak: a fused shell. The turret sets it to burst at the target's distance when it fires (range-set fuse,

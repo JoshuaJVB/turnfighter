@@ -32,7 +32,14 @@ export const defOf = (s) => shipDef(s.type ?? 'fighter');
 const F = shipDef('fighter');
 export const SHIP = { A_MAIN: F.A_MAIN, A_RETRO: F.A_RETRO, A_RCS: F.A_RCS, RETRO_RATIO: F.retroRatio, RCS_RATIO: F.rcsRatio,
   PITCH_RATE_DEG: F.pitch, YAW_RATE_DEG: F.yaw, ROLL_RATE_DEG: F.roll, RADIUS: F.radius, HIT_RADIUS: F.hitRadius, HP: F.hp };
-export const GUN = { SPEED: WEAPONS.gun.speed, RATE: WEAPONS.gun.rate, LIFE: WEAPONS.gun.life };
+// Effective range (m) and the matching flight time: what the AI, lead point and aids treat as "in range". Weapons
+// without `effective` (flak: its life is a fuse) use speed x life.
+export const reachOf = (w) => w.effective ?? w.speed * w.life;
+export const reachTime = (w) => reachOf(w) / w.speed;
+export const GUN = { SPEED: WEAPONS.gun.speed, RATE: WEAPONS.gun.rate, LIFE: reachTime(WEAPONS.gun) };
+// Round cleanup (docs/GUN-RANGE.md, 2026-11-30): gun rounds and pellets are removed once no live ship is within
+// D metres (nothing can be hit there, and your camera sits on your ships), or at their life (a long backstop).
+export const CULL = { D: 2000 };
 
 // ---------- tiny vector / quaternion helpers (arrays, no allocations of note) ----------
 export const v3 = (x = 0, y = 0, z = 0) => [x, y, z];
@@ -312,7 +319,7 @@ function turretAzEl(s, mount, point) {
   const d = qrot(inv, sub(point, turretPos(s, mount)));
   return [Math.atan2(d[0], -d[2]) / d2r, Math.atan2(d[1], Math.hypot(d[0], d[2])) / d2r];
 }
-const weaponReach = (w) => w.speed * w.life;
+const weaponReach = reachOf;
 
 // ---------- turn resolution ----------
 // Runs every ship through one turn with all weapons. world = { ships: [...], bullets: [] }, cmds = { [shipId]: order } (one input set or a list of parts, see cmdAt).
@@ -342,7 +349,7 @@ export function resolveTurn(world, cmds) {
           let [az, el] = n.ta[k];
           let trigger = false;
           // aim point: where the target IS (Scramble's turrets), or with TUNE.turretLead where its shell will meet it
-          const L = tgt && TUNE.turretLead ? leadPoint({ pos: tp, vel: n.vel }, tgt, w.speed, w.life) : null;
+          const L = tgt && TUNE.turretLead ? leadPoint({ pos: tp, vel: n.vel }, tgt, w.speed, reachTime(w)) : null;
           const aimAt = L ? L.point : tgt?.pos;
           if (tgt) {
             const [taz, tel] = turretAzEl(n, mount, aimAt);
@@ -378,7 +385,7 @@ export function resolveTurn(world, cmds) {
       const tgt = next.find((t) => t.team !== b.team && t.hp > 0 && segmentHits(b.pos, b.vel, t.pos, t.vel, dt, defOf(t).hitRadius));
       if (tgt) { tgt.hp -= b.damage; events.push({ frame: i, type: 'hit', on: tgt.id, by: b.owner, damage: b.damage, pos: [...tgt.pos] }); continue; }
       b.pos = add(b.pos, scl(b.vel, dt)); b.age += dt;
-      if (b.age < b.life) keep.push(b);
+      if (b.age < b.life && next.some((t) => t.hp > 0 && dot(sub(t.pos, b.pos), sub(t.pos, b.pos)) <= CULL.D * CULL.D)) keep.push(b);
     }
     bullets = keep; ships = next;
     hist.push(snapshot(ships, bullets));

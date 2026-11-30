@@ -80,7 +80,7 @@ const DT = S.SCRAMBLE.DT;
 // Lead for MY nose weapon (2026-11-29: before, every lead used the gun's 1000 m/s, so a shotgun pilot (900 m/s pellets)
 // aimed for the wrong muzzle speed). For the gun this is exactly the old S.leadPoint default.
 const noseWeapon = (s) => { const m = S.defOf(s).mounts.find((x) => x.type === 'fixed'); return WEAPONS[m ? m.weapon : 'gun']; };
-const leadFor = (w) => (a, b) => S.leadPoint(a, b, w.speed, w.life);
+const leadFor = (w) => (a, b) => S.leadPoint(a, b, w.speed, S.reachTime(w)); // effective range, not round life
 const nearly = (a, b, e) => ['main', 'retro', 'strafe', 'vert', 'pitch', 'roll', 'yaw'].every((k) => Math.abs(a[k] - b[k]) <= e);
 function flyController(me, cand, tPath, Z) {
   const lead = leadFor(noseWeapon(me));

@@ -347,7 +347,7 @@ function updateFiringAid(i, dt) {
   setLine(gunLine, [g.pos, S.add(g.pos, S.scl(S.fwdOf(g.q), FA.LINE_LEN))]);
   setLine(finalGunLine, [end.pos, S.add(end.pos, S.scl(S.fwdOf(end.q), FA.LINE_LEN))]);
   const wpn = noseWeapon(selShip());
-  const L = e && targetShip()?.hp > 0 ? S.leadPoint(g, e, wpn.speed, wpn.life) : null;
+  const L = e && targetShip()?.hp > 0 ? S.leadPoint(g, e, wpn.speed, S.reachTime(wpn)) : null;
   aimRings.forEach((r) => (r.visible = !!L));
   if (!L) return;
   const rel = S.sub(L.point, g.pos), f = S.fwdOf(g.q);
@@ -444,7 +444,7 @@ function couldShots() {
     for (let f = 1; f <= N; f++) { wt = Math.max(0, wt - DT); if (wt <= 0) { fires.push(f); wt = 1 / w.rate; } }
     for (const f of fires) {
       const st = path[f], p0 = S.add(st.pos, S.qrot(st.q, m.at)), vel = S.add(st.vel, S.scl(S.fwdOf(st.q), w.speed));
-      const life = w.life * rockCut(p0, S.scl(vel, w.life)), end = S.add(p0, S.scl(vel, life)), d = S.sub(end, p0), dd = S.dot(d, d);
+      const reach = S.reachTime(w), life = reach * rockCut(p0, S.scl(vel, reach)), end = S.add(p0, S.scl(vel, life)), d = S.sub(end, p0), dd = S.dot(d, d);
       const round = { by: s.id, f, p0, vel, life, tc: null }; rounds.push(round);
       let threat = false;
       for (const me of myPaths) {
@@ -892,7 +892,7 @@ function recomputePlan() {
   const g = ghost[ghost.length - 1], fg = foeProj ? foeProj[foeProj.length - 1] : null;
   let winStart = null, winEnd = null, minErr = 180;
   if (foeProj) for (let i = 0; i < ghost.length; i++) {
-    const L = S.leadPoint(ghost[i], foeProj[i], noseWeapon(selShip()).speed, noseWeapon(selShip()).life);
+    const L = S.leadPoint(ghost[i], foeProj[i], noseWeapon(selShip()).speed, S.reachTime(noseWeapon(selShip())));
     if (!L) continue;
     const err = Math.acos(Math.max(-1, Math.min(1, S.dot(S.fwdOf(ghost[i].q), L.dir)))) * 180 / Math.PI;
     minErr = Math.min(minErr, err);
@@ -922,7 +922,7 @@ function noseVsLead(path, foe, f, me = selShip(), tgt = targetShip()) {
   const tp = (j) => (j <= N ? foe[j].pos : S.add(last.pos, S.scl(last.vel, (j - N) * DT)));
   const rp = (j) => S.add(p0, S.scl(vel, (j - f) * DT));
   let best = null;
-  for (let j = f, jMax = f + Math.ceil(w.life / DT); j < jMax; j++) {
+  for (let j = f, jMax = f + Math.ceil(S.reachTime(w) / DT); j < jMax; j++) {
     const a0 = S.sub(rp(j), tp(j)), d = S.sub(S.sub(rp(j + 1), tp(j + 1)), a0), dd = S.dot(d, d);
     const u = dd > 0 ? clamp(-S.dot(a0, d) / dd, 0, 1) : 0, mv = S.add(a0, S.scl(d, u)), L = S.len(mv);
     if (!best || L < best.L) best = { L, mv, j: j + u };
@@ -2008,7 +2008,7 @@ function drawInfo(a, b) {
   const rel = S.sub(b.pos, a.pos), range = S.len(rel), relV = S.sub(b.vel, a.vel);
   const closing = -S.dot(relV, S.norm(rel));
   const wpn = noseWeapon(selShip());
-  const L = b.hp > 0 ? S.leadPoint(a, b, wpn.speed, wpn.life) : null;
+  const L = b.hp > 0 ? S.leadPoint(a, b, wpn.speed, S.reachTime(wpn)) : null;
   const aimNow = L ? Math.acos(clamp(S.dot(S.fwdOf(a.q), L.dir), -1, 1)) * 180 / Math.PI : null;
   let h = `<div style="color:#fff;font-weight:700;margin-bottom:2px">${a.name} <span style="color:#7d8ea3;font-weight:400">vs</span> <span style="color:#ff8b8b">${b.name}</span></div>`;
   h += row('Speed', `${S.len(a.vel).toFixed(1)} m/s`);
