@@ -266,7 +266,7 @@
   // Our own modules get a fresh ?v= on every page load, so a browser can never mix a new main.js with an old
   // sim.js after an update (GitHub Pages caches files for 10 minutes). three.js and the models still cache.
   (function () {
-    var v = Date.now(), own = ['main', 'sim', 'ai', 'ai_zerog', 'spawn', 'objectives', 'fx', 'matchrec', 'replay', 'tuning', 'data/ships', 'data/weapons', 'data/scenarios', 'data/maps']; // every module main.js loads: node checks/cache_list_check.mjs
+    var v = Date.now(), own = ['main', 'sim', 'ai', 'ai_zerog', 'ai_bomber', 'spawn', 'objectives', 'fx', 'matchrec', 'replay', 'tuning', 'data/ships', 'data/weapons', 'data/scenarios', 'data/maps']; // every module main.js loads: node checks/cache_list_check.mjs
     var map = { imports: { three: './vendor/three.module.js', 'three/addons/': './vendor/jsm/' } };
     own.forEach(function (m) { map.imports['./' + m + '.js'] = './' + m + '.js?v=' + v; });
     document.write('<script type="importmap">' + JSON.stringify(map) + '<\/script>');

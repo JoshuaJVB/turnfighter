@@ -1,0 +1,2 @@
+k1   YOU  7 matches, 42 turns with a ship under fire: NO clean option 11 (26%), <= 2 clean 13 (31%), median clean 16/23 | shells at it median 14/turn | flak it took 0.66/turn
+k1   AI   10 matches, 78 turns with a ship under fire: NO clean option 37 (47%), <= 2 clean 40 (51%), median clean 2/23 | shells at it median 24/turn | flak it took 1.11/turn

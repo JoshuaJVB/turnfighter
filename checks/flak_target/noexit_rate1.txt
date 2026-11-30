@@ -1,0 +1,17 @@
+what-if: {"rate":1}
+
+YOU (your intercept exports, their own presets): 43 turns with a ship under fire, 10 no-exit (23%)
+  point-blank (only shells fired this turn, < 600 m): 1 (10%) = 2% of all under-fire turns
+  range to nearest bomber: <500 m 3, 500-900 6, 900-1200 1, >=1200 0 | median 716 m
+  least-damage plan's flak came from: only OLD shells (fired an earlier turn) 5 (50%), only NEW (fired this turn) 3 (30%), both 2 (20%)
+  earliest damaging burst in the turn: < 0.5 s 3 (30%), 0.5-1.2 s 4 (40%), >= 1.2 s 3 (30%)
+  shells aimed at it: old median 2, new median 3; least damage median 0.87
+  of 7 hit by OLD shells: NEXT FLAK lamp lit on the previous turn 5, a simple plan on the previous turn kept both lamps dark 4
+
+AI v AI (preset-2026-11-30c, 10 intercepts): 126 turns with a ship under fire, 41 no-exit (33%)
+  point-blank (only shells fired this turn, < 600 m): 8 (20%) = 6% of all under-fire turns
+  range to nearest bomber: <500 m 13, 500-900 26, 900-1200 2, >=1200 0 | median 570 m
+  least-damage plan's flak came from: only OLD shells (fired an earlier turn) 23 (56%), only NEW (fired this turn) 8 (20%), both 10 (24%)
+  earliest damaging burst in the turn: < 0.5 s 16 (39%), 0.5-1.2 s 18 (44%), >= 1.2 s 7 (17%)
+  shells aimed at it: old median 2, new median 3; least damage median 0.70
+  of 33 hit by OLD shells: NEXT FLAK lamp lit on the previous turn 32, a simple plan on the previous turn kept both lamps dark 17

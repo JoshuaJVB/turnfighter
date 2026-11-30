@@ -274,7 +274,28 @@ export function segmentHits(bPos, bVel, tPos, tVel, dt, radius) {
 
 // Lead point: where to aim so a round fired now meets a target that coasts at constant velocity.
 // Tuning switches for experiments (checks/diag_bombers.mjs). Defaults = the game as it is.
-export const TUNE = { turretLead: false };
+// turretPlan (2026-11-30, user: "other ships dont get to do it, no reason flak should be able to ... have their shots
+// locked in in the pre-planning phase like everything else the ai does"): turrets choose targets and aim from where
+// each enemy will be if it HOLDS its controls from the start of the turn (the same guess every AI here makes), not from
+// where it really is as the turn plays, so your plan this turn cannot pull the flak after you. Shells still burst on
+// their range fuse, or early on the proximity fuse when anything really flies near them.
+// turretSat (2026-11-30, user: "saturating an area that the target *could* manouver to is fine"): with turretPlan, each
+// shell aims at a point spread over where the target could get to by the time it arrives: a disc across the line of
+// fire around the held-controls prediction, radius turretSat x (1/2 x the target's main thrust x t^2), t = time from
+// the turn start to the shell's arrival (capped SAT_T_MAX). The pattern is fixed per shot number (deterministic,
+// shown in the preview, the same whatever you plan); its range fuse is set to that point. 0 = off.
+export const TUNE = { turretLead: false, turretPlan: false, turretSat: 0 };
+const SAT_T_MAX = 3; // s
+const frac = (x) => x - Math.floor(x);
+// aim point for the next shot of ship s at a turret aiming at aimAt (a predicted target state tgt), frame i
+function saturate(s, tp, aimAt, tgt, w, i) {
+  const tau = Math.min(SAT_T_MAX, i * SCRAMBLE.DT + len(sub(aimAt, tp)) / w.speed);
+  const R = TUNE.turretSat * 0.5 * defOf(tgt).A_MAIN * tau * tau;
+  const n = (s.sc ?? 0) + 1, u1 = frac(n * 0.6180339887 + (hashStr(s.id) % 997) / 997), u2 = frac(n * 0.7548776662);
+  const los = norm(sub(aimAt, tp)), e1 = norm(cross(los, Math.abs(los[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), e2 = cross(los, e1);
+  const r = R * Math.sqrt(u1), a = 2 * Math.PI * u2;
+  return add(aimAt, add(scl(e1, r * Math.cos(a)), scl(e2, r * Math.sin(a))));
+}
 
 export function leadPoint(shooter, target, speed = GUN.SPEED, life = GUN.LIFE) {
   const rp = sub(target.pos, shooter.pos), rv = sub(target.vel, shooter.vel);
@@ -314,7 +335,7 @@ export function turretDir(s, mount, az, el) {
 }
 export const turretPos = (s, mount) => add(s.pos, qrot(s.q, mount.at));
 // Azimuth / elevation (deg) of a world point, seen from a mount.
-function turretAzEl(s, mount, point) {
+export function turretAzEl(s, mount, point) {
   const q = mountQ(s, mount), inv = [-q[0], -q[1], -q[2], q[3]];
   const d = qrot(inv, sub(point, turretPos(s, mount)));
   return [Math.atan2(d[0], -d[2]) / d2r, Math.atan2(d[1], Math.hypot(d[0], d[2])) / d2r];
@@ -333,6 +354,8 @@ export function resolveTurn(world, cmds) {
   let bullets = world.bullets.map((b) => ({ ...b, pos: [...b.pos], vel: [...b.vel] }));
   hist.push(snapshot(ships, bullets));
   const dt = SCRAMBLE.DT;
+  // TUNE.turretPlan: everyone's path if they hold their turn-start controls (only the turrets look at it)
+  const held = TUNE.turretPlan ? Object.fromEntries(ships.map((s) => [s.id, predict(s, { ...s.ctl, fire: false })])) : null;
   for (let i = 1; i <= FRAMES_PER_TURN; i++) {
     const next = ships.map((s) => {
       const c = s.hp > 0 ? (cmdAt(cmds[s.id], i) ?? neutralControls()) : neutralControls();
@@ -343,7 +366,8 @@ export function resolveTurn(world, cmds) {
         n.wt[k] = Math.max(0, n.wt[k] - dt);
         if (s.hp <= 0) return;
         if (mount.type === 'turret') {
-          const foes = ships.filter((t) => t.team !== s.team && t.hp > 0);
+          // the foes as the turret sees them: real (old behaviour) or as predicted at the turn start (turretPlan)
+          const foes = ships.filter((t) => t.team !== s.team && t.hp > 0).map((t) => (held ? held[t.id][i - 1] : t));
           const tp = turretPos(n, mount);
           const tgt = foes.length ? foes.reduce((x, y) => (len(sub(x.pos, tp)) < len(sub(y.pos, tp)) ? x : y)) : null;
           let [az, el] = n.ta[k];
@@ -362,7 +386,11 @@ export function resolveTurn(world, cmds) {
             el = Math.max(mount.elMin, Math.min(mount.elMax, el));
           }
           n.ta[k] = [az, el];
-          if (trigger && n.wt[k] <= 0) { fireRound(n, mount, w, turretPos(n, mount), turretDir(n, mount, az, el), bullets, len(sub(aimAt, turretPos(n, mount)))); n.wt[k] = 1 / w.rate; }
+          if (trigger && n.wt[k] <= 0) {
+            const p0 = turretPos(n, mount), P = held && TUNE.turretSat > 0 ? saturate(n, p0, aimAt, tgt, w, i) : null;
+            fireRound(n, mount, w, p0, P ? norm(sub(P, p0)) : turretDir(n, mount, az, el), bullets, len(sub(P ?? aimAt, p0)));
+            n.wt[k] = 1 / w.rate;
+          }
         } else if (c.fire && (!c.fw || inFireWindow(c.fw, i)) && n.wt[k] <= 0) {
           fireRound(n, mount, w, add(n.pos, qrot(n.q, mount.at)), fwdOf(n.q), bullets);
           n.wt[k] = 1 / w.rate;

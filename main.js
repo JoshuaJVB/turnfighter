@@ -623,17 +623,22 @@ function drawPreview(show) {
   trackLines.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(Math.max(1, p.tsegs.length) * 6), 3));
   previewTime(plan ? plan.movingIndex * S.SCRAMBLE.DT : 0);
 }
+const HIT_YELLOW = 0xffd84a, PAL_FOE_HEX = 0xff394b; // burst rings: will hit you / ghost inside it now
 function previewTime(t) {
   const p = preview?.turn === turn ? preview : null;
   if (!p) return;
   const fp = flakDots.geometry.attributes.position.array; let n = 0;
   p.bursts.forEach((b, k) => {
     const L = dangerLevel(Math.abs(t - b.t)), g = burstMarks[k];
-    g.userData.mat.opacity = 0.2 + 0.75 * L; g.quaternion.copy(camera.quaternion);
+    // colour (user 2026-11-30): amber = passes near you; bright YELLOW = it will hit you; RED = this moment, your moving
+    // ghost is inside it as it bursts (this turn's bursts only: the ghost never reaches next turn)
+    const boom = b.dmg > 0 && b.next == null && t >= b.t - 0.1 && t <= b.t + 0.3, col = boom ? PAL_FOE_HEX : b.dmg > 0 ? HIT_YELLOW : FLAK_COL;
+    if (g.userData.col !== col) { g.userData.col = col; g.userData.mat.color.setHex(col); g.userData.stick.userData.line.material.color.setHex(col); g.userData.stick.userData.ring.material.color.setHex(col); }
+    g.userData.mat.opacity = b.dmg > 0 ? 0.55 + 0.45 * L : 0.2 + 0.75 * L; g.quaternion.copy(camera.quaternion);
     if (t >= b.t0 && t <= b.t && n < 64) { const u = b.t > b.t0 ? (t - b.t0) / (b.t - b.t0) : 1; fp.set(S.add(b.from, S.scl(S.sub(b.pos, b.from), u)), 3 * n++); }
     const lab = b.next != null ? `next turn ${b.next.toFixed(1)}${b.dmg ? ` <b>−${b.dmg.toFixed(1)} HP</b> if you hold` : ''}`
       : `${b.t.toFixed(1)}${b.dmg ? ` <b>−${b.dmg.toFixed(1)} HP</b>` : ''}`;
-    marker('burst' + k, 'flakmk', `<span style="font:${L === 1 ? 600 : 400} 11px Consolas,monospace;color:#ffb23b;opacity:${0.45 + 0.55 * L}">${lab}</span>`, v(b.pos).add(new THREE.Vector3(0, S.WEAPONS.flak.blast + 8, 0)));
+    marker('burst' + k, 'flakmk', `<span style="font:${L === 1 || b.dmg > 0 ? 600 : 400} 11px Consolas,monospace;color:#${col.toString(16).padStart(6, '0')};opacity:${b.dmg > 0 ? 1 : 0.45 + 0.55 * L}">${lab}</span>`, v(b.pos).add(new THREE.Vector3(0, S.WEAPONS.flak.blast + 8, 0)));
   });
   flakDots.geometry.setDrawRange(0, n); flakDots.geometry.attributes.position.needsUpdate = true;
   if (p.tsegs.length) {
@@ -2043,7 +2048,7 @@ function drawLamps() {
   const st = pl ? stopInfo : null;
   lamp('anSpd', st && st.turns > STOP.WARN ? 'red' : st && st.turns > STOP.CAUTION ? 'amber' : '', true);
   lamp('anFlak', pv?.bursts.some((b) => b.next == null && b.dmg > 0) ? 'red' : '');
-  lamp('anNext', pv?.bursts.some((b) => b.next != null && b.dmg > 0) ? 'amber' : '');
+  lamp('anNext', pv?.bursts.some((b) => b.next != null && b.dmg > 0) ? 'amber' : ''); // (the dodge hint was dropped 2026-11-30)
   lamp('anRock', pl && plan.rockHit ? 'red' : '');
 }
 
@@ -2203,4 +2208,4 @@ if (!URLP.get('scenario')) showMenu(); // straight into a match only from a deep
 cam.snapQ = true;
 requestAnimationFrame(frame);
 // debug handle for automated checks
-window.__tf = { grip, drawGrip, pullTrigger, fireMode, fireWins, fireWindow, orderFor, hitFrames, toggleFireMode, get aimMode() { return aimMode; }, get danger() { return danger; }, dangerObjs: { couldLines, couldHeads, couldDots }, get preview() { return preview; }, get live() { return live; }, get stopInfo() { return stopInfo; }, get aim() { return aim; }, undo, get undoDepth() { return undoStack.length; }, FINE, fineK, liveLines, runPreview, dangerTime, cutAt: (t) => cutAt(t), removeCut: (k) => removeCut(k), moveCut: (k, t) => moveCut(k, t), selectPart: (k) => selectPart(k), get partSel() { return partSel; }, get scrub() { return scrub; }, get aiPlan() { return aiPlan; }, get lastFoeGap() { return lastFoeGap; }, get projs() { return projs; }, exportMatch, get recorder() { return recorder; }, get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, loadReplayFile, get loadedReplay() { return loadedReplay; }, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };
+window.__tf = { endReplay: () => endReplay(), drawLamps: () => drawLamps(), grip, drawGrip, pullTrigger, fireMode, fireWins, fireWindow, orderFor, hitFrames, toggleFireMode, get aimMode() { return aimMode; }, get danger() { return danger; }, dangerObjs: { couldLines, couldHeads, couldDots }, get preview() { return preview; }, get live() { return live; }, get stopInfo() { return stopInfo; }, get aim() { return aim; }, undo, get undoDepth() { return undoStack.length; }, FINE, fineK, liveLines, runPreview, dangerTime, cutAt: (t) => cutAt(t), removeCut: (k) => removeCut(k), moveCut: (k, t) => moveCut(k, t), selectPart: (k) => selectPart(k), get partSel() { return partSel; }, get scrub() { return scrub; }, get aiPlan() { return aiPlan; }, get lastFoeGap() { return lastFoeGap; }, get projs() { return projs; }, exportMatch, get recorder() { return recorder; }, get world() { return world; }, get plan() { return plan; }, get plans() { return plans; }, get phase() { return phase; }, get lastResult() { return lastResult; }, get sel() { return sel; }, get targets() { return targets; }, cmd: () => cmd, cmds: () => cmds, get matchInfo() { return matchInfo; }, get gameOver() { return gameOver; }, get mr() { return mr; }, fx, S, camera, get rockMeshes() { return rockMeshes; }, get rockShapes() { return rockShapes; }, startMatchReplay, exitMatchReplay, loadReplayFile, get loadedReplay() { return loadedReplay; }, get escaped() { return escaped; }, match, showMenu, setScenario: (k) => { scenarioKey = k; }, onCmdChanged, commitTurn, cam, newGame, aimRings, select, setTarget, boresightTarget, pickShip, targetShip };

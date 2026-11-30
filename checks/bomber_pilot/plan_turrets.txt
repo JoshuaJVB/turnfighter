@@ -1,0 +1,2 @@
+guns    intercept bomber side won 0/20 | bombers killed 1.90 escaped 0.05 /match | gun hits on bombers 37.5/match | attackers lost to flak 0.20 to escorts 0.10 | bomber pair 160 m | flak 7.8/in-reach turn | 11.4 turns | plan 6.7 ms/bomber
+guns    escort    bomber side won 3/20 | bombers killed 1.75 escaped 0.05 /match | gun hits on bombers 22.4/match | attackers lost to flak 0.15 to escorts 0.10 | bomber pair 156 m | flak 7.2/in-reach turn | 9.5 turns | plan 7.6 ms/bomber

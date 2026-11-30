@@ -68,6 +68,9 @@ Brightness carries **time**, not meaning: a threat line is faint (28%) until its
 4. **The trigger lights red** (`#c8323d`) when firing (was the GUNS push-button until 2026-11-30): kept; it's a
    control, not a warning lamp.
 5. **Red ring = close pass** vs **red lamp = warning**: kept; the shape rule separates them.
+6. **Flak burst rings in the preview** (user 2026-11-30): amber = passes near you, bright **yellow = will hit you**,
+   **red** = the moment your moving ghost is inside a burst that hits it. (A dodge hint on the NEXT FLAK lamp was tried and dropped: the turrets re-aimed when
+   you dodged.)
 
 ## Open: aiming for humans
 

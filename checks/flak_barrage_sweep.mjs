@@ -39,9 +39,22 @@ export const VARIANTS = {
   k1: { rate: 3, blast: 35, core: 15, fuse: 15, damage: 0.9, spread: 3, turret: { fe: 30, feTail: 10, slew: 2 } },
   k2: { rate: 3, blast: 35, core: 15, fuse: 15, damage: 0.7, spread: 3, turret: { fe: 30, feTail: 10, slew: 2 } },
   k3: { rate: 3, blast: 30, core: 12, fuse: 12, damage: 0.9, spread: 3, turret: { fe: 30, feTail: 10, slew: 2 } },
+  // round 5 (user 2026-11-30 on k1 + bomber pilot: "really oppressive ... cannot fly at all without getting flak or
+  // flak next"): fewer shells, or shorter reach (life 3.2 s = 1440 m now)
+  k1r15: { rate: 1.5, blast: 35, core: 15, fuse: 15, damage: 0.9, spread: 3, turret: { fe: 30, feTail: 10, slew: 2 } }, // user: slow the rate for point-blank
+  r2: { rate: 2, blast: 35, core: 15, fuse: 15, damage: 0.9, spread: 3, turret: { fe: 30, feTail: 10, slew: 2 } },
+  l24: { life: 2.4, rate: 3, blast: 35, core: 15, fuse: 15, damage: 0.9, spread: 3, turret: { fe: 30, feTail: 10, slew: 2 } },
+  l2r2: { life: 2.2, rate: 2, blast: 35, core: 15, fuse: 15, damage: 0.9, spread: 3, turret: { fe: 30, feTail: 10, slew: 2 } },
 };
 const args = process.argv.slice(2), N = +(args.find((a) => /^\d+$/.test(a)) ?? 20);
-const pick = args.filter((a) => !/^\d+$/.test(a));
+// --oldbombers: the straight-line bomber (ai.js planBomber) instead of ai_bomber.js; --nogunsbz: bomber pilot without
+// its turret-bearing term; --free: also measure, on every turn an attacker starts inside flak reach, the share of
+// the ~25 alternative plans that take NO flak damage (user 2026-11-30: "I cannot fly at all without getting flak")
+const pick = args.filter((a) => !/^\d+$/.test(a) && !a.startsWith('--'));
+import { BZ } from '../ai_bomber.js';
+if (args.includes('--oldbombers')) BZ.ON = false;
+if (args.includes('--nogunsbz')) BZ.W_GUNS = 0;
+const FREE = args.includes('--free');
 const base = { main: 0, retro: 0, strafe: 0, vert: 0, pitch: 0, roll: 0, yaw: 0 };
 const ALTS = [['coast', {}]];
 for (const [k, v] of [['main', 1], ['retro', 1], ['strafe', 1], ['strafe', -1], ['vert', 1], ['vert', -1]]) ALTS.push([`${k}${v}`, { [k]: v }]);
@@ -89,7 +102,7 @@ for (const name of pick.length ? pick : Object.keys(VARIANTS)) {
   S.defOf({ type: 'bomber' }).mounts.forEach((m, i) => { const o = mountsOrig[i]; Object.assign(m, o);
     if (turret) { m.fireError = m.name === 'tail' ? turret.feTail : turret.fe; m.azRate = o.azRate * turret.slew; m.elRate = o.elRate * turret.slew; } });
   const reach = WEAPONS.flak.speed * WEAPONS.flak.life;
-  const a = { wins: 0, turns: 0, bKilled: 0, bTurn: [], lostFlak: 0, lostGun: 0, flakDmg: 0, exposed: 0, taken: 0, bestAlt: 0, hitTurns: 0, stuck: 0, shells: 0, inReachTurns: 0, inReachShells: 0 };
+  const a = { wins: 0, turns: 0, bKilled: 0, bTurn: [], lostFlak: 0, lostGun: 0, flakDmg: 0, exposed: 0, taken: 0, bestAlt: 0, hitTurns: 0, stuck: 0, shells: 0, inReachTurns: 0, inReachShells: 0, freeTurns: 0, freeSum: 0, noFree: 0 };
   const t0 = performance.now();
   for (let k = 0; k < N; k++) {
     let turnNo = 0;
@@ -107,6 +120,12 @@ for (const name of pick.length ? pick : Object.keys(VARIANTS)) {
           if (s.team !== 'a') continue;
           const killer = [...out.events].reverse().find((e) => e.type === 'hit' && e.on === s.id);
           if (killer?.flak) a.lostFlak++; else if (killer) a.lostGun++;
+        }
+        if (FREE) for (const s of ships0) {
+          if (s.team !== 'a' || s.hp <= 0 || !cmds[s.id] || !ships0.some((b) => isBomber(b) && b.hp > 0 && S.len(S.sub(b.pos, s.pos)) <= reach)) continue;
+          let free = 0;
+          for (const [, o] of ALTS) if (flakOn(S.resolveTurn(world, { ...cmds, [s.id]: { ...base, ...o, fire: S.lastCmd(cmds[s.id]).fire } }), s.id) === 0) free++;
+          a.freeTurns++; a.freeSum += free / ALTS.length; if (free === 0) a.noFree++;
         }
         for (const s of ships0) {
           if (s.team !== 'a' || !cmds[s.id]) continue;
@@ -128,6 +147,7 @@ for (const name of pick.length ? pick : Object.keys(VARIANTS)) {
   console.log(`${name.padEnd(4)} rate ${f.rate} blast ${f.blast} fuse ${f.fuse} dmg ${f.damage} spread ${f.spread} | won ${a.wins}/${N}, ${(a.turns / N).toFixed(1)} turns, bombers killed ${(a.bKilled / N).toFixed(2)}/match (death turn median ${med(a.bTurn)})`
     + ` | lost to flak ${(a.lostFlak / N).toFixed(2)}, to escorts ${(a.lostGun / N).toFixed(2)} /match | flak dmg ${(a.flakDmg / N).toFixed(2)}/match, ${(a.flakDmg / Math.max(1, a.exposed)).toFixed(3)}/exposed turn`
     + ` | shells fired per in-reach turn ${(a.inReachShells / Math.max(1, a.inReachTurns)).toFixed(1)}`
+    + (FREE ? ` | flak-free plans ${(100 * a.freeSum / Math.max(1, a.freeTurns)).toFixed(0)}% of alternatives, no free plan ${a.noFree}/${a.freeTurns} in-reach turns` : '')
     + ` | unavoidable share ${(a.bestAlt / Math.max(1e-9, a.taken)).toFixed(2)}, stuck ${a.stuck}/${a.hitTurns} hit turns | shells ${(a.shells / N).toFixed(0)}/match | ${((performance.now() - t0) / 1000).toFixed(0)} s`);
   { const p = playerPaths(reach); console.log(`     your ${PLAYER.length} intercepts re-run: ${(p.shells / Math.max(1, p.inReach)).toFixed(1)} shells per in-reach turn, ${p.near} bursts within 2x blast of you, flak dmg ${p.dmg.toFixed(2)} (plans don't react)`); }
 }

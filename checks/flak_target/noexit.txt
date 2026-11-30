@@ -1,0 +1,66 @@
+
+YOU (your intercept exports, their own presets): 43 turns with a ship under fire, 13 no-exit (30%)
+  range to nearest bomber: <500 m 5, 500-900 5, 900-1200 2, >=1200 1 | median 613 m
+  least-damage plan's flak came from: only OLD shells (fired an earlier turn) 6 (46%), only NEW (fired this turn) 6 (46%), both 1 (8%)
+  earliest damaging burst in the turn: < 0.5 s 3 (23%), 0.5-1.2 s 6 (46%), >= 1.2 s 4 (31%)
+  shells aimed at it: old median 2, new median 2; least damage median 0.42
+  of 7 hit by OLD shells: NEXT FLAK lamp lit on the previous turn 5, a simple plan on the previous turn kept both lamps dark 4
+   33297749 T4 (preset-2026-11-29b) a3 303 m, shells old 0 new 3, least dmg old 0.00 new 1.87, first 0.54 s, warned null, escapable earlier null
+   33297749 T8 (preset-2026-11-29b) a2 658 m, shells old 2 new 0, least dmg old 0.66 new 0.00, first 0.56 s, warned true, escapable earlier true
+   452468445 T3 (preset-2026-11-29b) a1 951 m, shells old 3 new 1, least dmg old 0.00 new 0.37, first 1.92 s, warned null, escapable earlier null
+   452468445 T4 (preset-2026-11-29b) a1 472 m, shells old 0 new 2, least dmg old 0.00 new 0.84, first 0.84 s, warned null, escapable earlier null
+   452468445 T6 (preset-2026-11-29b) a2 424 m, shells old 0 new 2, least dmg old 0.00 new 0.82, first 0.96 s, warned null, escapable earlier null
+   516240229 T4 (preset-2026-11-30) a1 716 m, shells old 3 new 2, least dmg old 0.15 new 0.00, first 0.94 s, warned true, escapable earlier true
+   593085596 T7 (preset-2026-11-30c) a1 237 m, shells old 0 new 7, least dmg old 0.00 new 0.42, first 1.04 s, warned null, escapable earlier null
+   687490647 T2 (preset-2026-11-30c) a1 1180 m, shells old 28 new 28, least dmg old 0.03 new 0.00, first 1.86 s, warned false, escapable earlier true
+   687554138 T5 (preset-2026-11-30b) a2 538 m, shells old 2 new 7, least dmg old 0.00 new 0.39, first 1.58 s, warned null, escapable earlier null
+   687554138 T6 (preset-2026-11-30b) a2 295 m, shells old 2 new 0, least dmg old 0.18 new 0.00, first 0.04 s, warned true, escapable earlier false
+   994561932 T3 (preset-2026-11-28) a2 783 m, shells old 8 new 5, least dmg old 3.19 new 0.00, first 0.42 s, warned true, escapable earlier false
+   994561932 T16 (preset-2026-11-28) a3 1437 m, shells old 6 new 6, least dmg old 0.05 new 0.14, first 1.72 s, warned false, escapable earlier true
+   994561932 T17 (preset-2026-11-28) a3 613 m, shells old 2 new 0, least dmg old 0.55 new 0.00, first 0.18 s, warned true, escapable earlier false
+
+AI v AI (preset-2026-11-30c, 10 intercepts): 90 turns with a ship under fire, 39 no-exit (43%)
+  range to nearest bomber: <500 m 5, 500-900 32, 900-1200 1, >=1200 1 | median 641 m
+  least-damage plan's flak came from: only OLD shells (fired an earlier turn) 27 (69%), only NEW (fired this turn) 5 (13%), both 7 (18%)
+  earliest damaging burst in the turn: < 0.5 s 17 (44%), 0.5-1.2 s 14 (36%), >= 1.2 s 8 (21%)
+  shells aimed at it: old median 8, new median 11; least damage median 0.90
+  of 34 hit by OLD shells: NEXT FLAK lamp lit on the previous turn 29, a simple plan on the previous turn kept both lamps dark 16
+   nx-0 T3 a1 552 m, shells old 4 new 15, least dmg old 0.06 new 0.27, first 0.54 s, warned false, escapable earlier false
+   nx-0 T5 a2 501 m, shells old 4 new 13, least dmg old 0.39 new 2.44, first 0.80 s, warned true, escapable earlier true
+   nx-0 T6 a3 513 m, shells old 0 new 8, least dmg old 0.00 new 0.22, first 1.88 s, warned null, escapable earlier null
+   nx-1 T4 a1 699 m, shells old 12 new 22, least dmg old 0.57 new 0.00, first 0.68 s, warned true, escapable earlier true
+   nx-1 T5 a1 713 m, shells old 19 new 5, least dmg old 0.44 new 0.00, first 0.16 s, warned true, escapable earlier false
+   nx-1 T6 a3 646 m, shells old 7 new 13, least dmg old 0.76 new 0.00, first 0.30 s, warned true, escapable earlier true
+   nx-1 T7 a3 570 m, shells old 7 new 8, least dmg old 0.64 new 0.00, first 0.20 s, warned true, escapable earlier false
+   nx-1 T10 a2 638 m, shells old 1 new 4, least dmg old 0.86 new 0.00, first 0.22 s, warned true, escapable earlier true
+   nx-1 T11 a2 596 m, shells old 4 new 2, least dmg old 1.34 new 0.00, first 0.42 s, warned true, escapable earlier false
+   nx-2 T3 a3 1270 m, shells old 25 new 19, least dmg old 0.90 new 0.00, first 0.04 s, warned true, escapable earlier true
+   nx-2 T7 a2 659 m, shells old 14 new 8, least dmg old 0.36 new 0.00, first 1.12 s, warned true, escapable earlier true
+   nx-2 T8 a1 613 m, shells old 7 new 13, least dmg old 0.29 new 0.00, first 1.02 s, warned true, escapable earlier false
+   nx-2 T13 a2 780 m, shells old 20 new 17, least dmg old 0.01 new 0.00, first 1.10 s, warned false, escapable earlier false
+   nx-3 T2 a3 875 m, shells old 3 new 14, least dmg old 0.00 new 0.08, first 1.82 s, warned null, escapable earlier null
+   nx-3 T3 a3 564 m, shells old 8 new 4, least dmg old 2.25 new 0.00, first 0.04 s, warned true, escapable earlier false
+   nx-3 T4 a1 483 m, shells old 5 new 4, least dmg old 1.75 new 0.00, first 0.24 s, warned true, escapable earlier false
+   nx-3 T5 a1 447 m, shells old 3 new 6, least dmg old 1.57 new 0.00, first 0.48 s, warned true, escapable earlier false
+   nx-4 T2 a2 829 m, shells old 8 new 11, least dmg old 0.06 new 0.90, first 0.60 s, warned true, escapable earlier true
+   nx-4 T3 a1 624 m, shells old 1 new 11, least dmg old 0.00 new 1.16, first 1.68 s, warned null, escapable earlier null
+   nx-4 T4 a1 488 m, shells old 5 new 11, least dmg old 0.90 new 0.00, first 0.24 s, warned true, escapable earlier false
+   nx-4 T5 a3 528 m, shells old 0 new 6, least dmg old 0.00 new 1.36, first 1.60 s, warned null, escapable earlier null
+   nx-4 T6 a3 465 m, shells old 2 new 2, least dmg old 1.80 new 0.00, first 0.30 s, warned true, escapable earlier false
+   nx-5 T2 a3 864 m, shells old 13 new 19, least dmg old 0.90 new 0.00, first 0.94 s, warned true, escapable earlier true
+   nx-5 T3 a3 633 m, shells old 16 new 16, least dmg old 1.04 new 0.39, first 0.62 s, warned true, escapable earlier false
+   nx-5 T4 a1 556 m, shells old 18 new 3, least dmg old 2.00 new 0.00, first 0.26 s, warned true, escapable earlier false
+   nx-6 T6 a1 634 m, shells old 16 new 16, least dmg old 0.98 new 0.08, first 0.92 s, warned true, escapable earlier true
+   nx-6 T12 a3 807 m, shells old 13 new 16, least dmg old 0.90 new 0.00, first 1.38 s, warned false, escapable earlier true
+   nx-6 T13 a3 641 m, shells old 10 new 1, least dmg old 0.13 new 0.00, first 0.50 s, warned true, escapable earlier false
+   nx-7 T6 a2 750 m, shells old 8 new 1, least dmg old 0.03 new 0.00, first 0.46 s, warned true, escapable earlier true
+   nx-7 T7 a3 665 m, shells old 1 new 30, least dmg old 0.00 new 0.84, first 1.66 s, warned null, escapable earlier null
+   nx-7 T8 a3 476 m, shells old 19 new 5, least dmg old 1.37 new 0.00, first 0.04 s, warned true, escapable earlier false
+   nx-7 T9 a2 698 m, shells old 16 new 15, least dmg old 0.05 new 0.90, first 1.02 s, warned true, escapable earlier true
+   nx-7 T11 a1 758 m, shells old 22 new 39, least dmg old 0.05 new 1.89, first 1.28 s, warned false, escapable earlier true
+   nx-8 T4 a2 978 m, shells old 24 new 13, least dmg old 0.12 new 0.00, first 0.06 s, warned true, escapable earlier true
+   nx-8 T5 a2 732 m, shells old 9 new 6, least dmg old 0.85 new 0.00, first 0.52 s, warned true, escapable earlier false
+   nx-8 T10 a1 713 m, shells old 11 new 13, least dmg old 0.35 new 0.00, first 0.24 s, warned true, escapable earlier true
+   nx-9 T5 a2 691 m, shells old 10 new 5, least dmg old 1.65 new 0.00, first 0.04 s, warned true, escapable earlier false
+   nx-9 T6 a1 718 m, shells old 4 new 14, least dmg old 0.36 new 0.00, first 1.34 s, warned false, escapable earlier true
+   nx-9 T7 a1 615 m, shells old 9 new 4, least dmg old 0.73 new 0.00, first 0.66 s, warned true, escapable earlier false

@@ -13,6 +13,7 @@
 import * as S from './sim.js';
 import { searchManeuver, aimCommand, makeRng, MODE_WEIGHTS, planBomber } from './ai.js';
 import { WEAPONS } from './data/weapons.js';
+import { planBomberPilot } from './ai_bomber.js';
 
 export const ZG = {
   SWITCH: 800,        // m: approach -> close fight (user: "usually around 800")
@@ -138,7 +139,7 @@ function guardVelocity(me, g, k, Z) {
 }
 
 export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
-  if (S.defOf(me).role === 'bomber') return planBomber(me, opts.exit, opts);
+  if (S.defOf(me).role === 'bomber') return planBomberPilot(me, hostiles, friends, assumedCmds, opts); // ai_bomber.js (2026-11-30)
   if (!hostiles.length) return { cmd: { ...S.neutralControls() }, targetId: null };
   const mem = opts.mem ?? {};
   let Z = opts.zg ? { ...ZG, ...opts.zg } : ZG; // per-call overrides (sweeps, pilot skill) without touching the shared ZG
