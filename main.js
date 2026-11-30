@@ -803,7 +803,7 @@ function newGame() {
   document.getElementById('banner').style.display = 'none';
   select(mine()[0]?.id, true);
   placeShips(world.ships);
-  undoReset(); for (const k in fireWins) delete fireWins[k];
+  for (const k in fireWins) delete fireWins[k]; undoReset();
 }
 function select(id, snap = false) {
   const s = shipById(id); if (!s || !commandable(s) || s.hp <= 0) return;
@@ -1057,14 +1057,16 @@ function drawScope(svg, scaleEl) {
   for (const o of aim.pts) if (o.i % tick === 0) h += `<circle cx="${(o.x * u).toFixed(1)}" cy="${(-o.y * u).toFixed(1)}" r="2" fill="#ffb23b"/><text x="${(o.x * u + 4).toFixed(1)}" y="${(-o.y * u - 3).toFixed(1)}" font-size="9" fill="#ffb23b">${(o.i * S.SCRAMBLE.DT).toFixed(1)}</text>`;
   for (const o of aim.fires) { const x = o.x * u, y = -o.y * u, c = o.hit ? '#0cc003' : '#fff'; h += `<path d="M${x.toFixed(1)},${(y - 5).toFixed(1)} l5,5 -5,5 -5,-5 z" fill="${o === b ? c : 'none'}" stroke="${c}" stroke-width="1.5"/>`; }
   if (!aim.fires.length) h += `<circle cx="${(b.x * u).toFixed(1)}" cy="${(-b.y * u).toFixed(1)}" r="3.5" fill="#fff"/>`;
-  h += `<circle id="aimNow" r="4" fill="none" stroke="#5a9ad8" stroke-width="1.5"/>`;
+  h += `<g id="aimNow"><circle r="7.5" fill="none" stroke="#03070b" stroke-width="5"/><circle r="7.5" fill="none" stroke="#8fd0ff" stroke-width="2.5"/>`
+    + `<circle r="2" fill="#8fd0ff"/><text id="aimNowT" x="11" y="-9" font-size="11" font-weight="700" fill="#8fd0ff" stroke="#03070b" stroke-width="3" paint-order="stroke"></text></g>`;
   svg.innerHTML = h;
   scaleEl.textContent = `±${deg.toFixed(deg < 10 ? 1 : 0)}°`;
 }
 function scopeTime(i) {
   const c = document.getElementById('aimNow'); if (!c) return;
   const o = aim.pts.find((p) => p.i === i), u = 90 / scopeDeg();
-  c.style.display = o ? '' : 'none'; if (o) { c.setAttribute('cx', (o.x * u).toFixed(1)); c.setAttribute('cy', (-o.y * u).toFixed(1)); }
+  c.style.display = o ? '' : 'none';
+  if (o) { c.setAttribute('transform', `translate(${(o.x * u).toFixed(1)},${(-o.y * u).toFixed(1)})`); c.querySelector('#aimNowT').textContent = `${(i * S.SCRAMBLE.DT).toFixed(1)} s`; }
 }
 // every frame while planning
 function aimTime(i) {
@@ -1200,7 +1202,7 @@ function endReplay() {
   if (!selShip() || selShip().hp <= 0) { const m = mine()[0]; if (m) sel = m.id; }
   // next turn starts from the last part's inputs, as one part (the cuts were for that turn)
   for (const s of mine()) if (cmds[s.id] && lastCmds[s.id]) { cmds[s.id] = [{ t: 0, cmd: { ...lastCmds[s.id] } }]; partSel[s.id] = 0; }
-  undoReset(); for (const k in fireWins) delete fireWins[k];
+  for (const k in fireWins) delete fireWins[k]; undoReset();
   if (cmds[sel]) cmd = cmds[sel][0].cmd;
   syncControls(); recomputePlan(); setPlanVisible(!gameOver); buildRoster();
 }
@@ -1363,20 +1365,23 @@ function onCmdChanged() { if (!undoing) undoTrack(); syncControls(); if (phase =
 // throttle down.)
 const UNDO = { GAP: 0.4, MAX: 60 };
 let undoStack = [], undoLast = {}, undoT = -1e9, undoId = null, undoing = false;
-const snapOrders = (id) => ({ id, parts: cmds[id].map((p) => ({ t: p.t, cmd: { ...p.cmd } })), part: partSel[id] ?? 0 });
+const snapOrders = (id) => ({ id, parts: cmds[id].map((p) => ({ t: p.t, cmd: { ...p.cmd } })), part: partSel[id] ?? 0,
+  fire: { mode: modeOf(id), wins: (fireWins[id] ?? []).map((w) => [...w]) } }); // fire switch + FREE brackets undo too
+const undoKey = (u) => JSON.stringify([u.parts, u.fire]);
 function undoTrack() {
   if (phase !== 'planning' || !cmds?.[sel]) return;
   const now = performance.now() / 1000, cur = snapOrders(sel), prev = undoLast[sel];
-  if (prev && (now - undoT > UNDO.GAP || undoId !== sel) && JSON.stringify(prev.parts) !== JSON.stringify(cur.parts)) {
+  if (prev && (now - undoT > UNDO.GAP || undoId !== sel) && undoKey(prev) !== undoKey(cur)) {
     undoStack.push(prev); if (undoStack.length > UNDO.MAX) undoStack.shift();
   }
-  if (!prev || JSON.stringify(prev.parts) !== JSON.stringify(cur.parts)) { undoLast[sel] = cur; undoT = now; undoId = sel; }
+  if (!prev || undoKey(prev) !== undoKey(cur)) { undoLast[sel] = cur; undoT = now; undoId = sel; }
 }
 function undoReset() { undoStack = []; undoLast = {}; undoT = -1e9; undoId = null; for (const s of mine()) if (cmds[s.id]) undoLast[s.id] = snapOrders(s.id); }
 function undo() {
   if (phase !== 'planning' || gameOver) return;
   const u = undoStack.pop(); if (!u) return;
   cmds[u.id] = u.parts.map((p) => ({ t: p.t, cmd: { ...p.cmd } })); partSel[u.id] = Math.min(u.part, cmds[u.id].length - 1);
+  fireMode[u.id] = u.fire.mode; fireWins[u.id] = u.fire.wins.map((w) => [...w]);
   undoLast[u.id] = snapOrders(u.id); undoT = -1e9;
   if (sel !== u.id) select(u.id);
   cmd = cmds[sel][partSel[sel]].cmd;
@@ -1642,19 +1647,38 @@ function renderFireStrip() {
 }
 const fsTime = (e) => { const r = fsTrack.getBoundingClientRect(); return snapT(clamp((e.clientX - r.left) / r.width, 0, 1) * TURN_T, 0, TURN_T); };
 const fsWinAt = (t) => (fireWins[sel] ?? []).findIndex(([a, b]) => t >= a - 0.05 && t <= b + 0.05);
+// the bracket edge under the pointer: { k, side: 0 start | 1 end } (user 2026-11-30: the start couldn't be moved)
+const FS_EDGE_PX = 7;
+function fsEdgeAt(e) {
+  const r = fsTrack.getBoundingClientRect(), x = e.clientX - r.left, px = (t) => r.width * t / TURN_T;
+  let best = null;
+  (fireWins[sel] ?? []).forEach(([a, b], k) => [a, b].forEach((t, side) => { const d = Math.abs(px(t) - x); if (d <= FS_EDGE_PX && (!best || d < best.d)) best = { k, side, d }; }));
+  return best;
+}
+function fsMerge(w) { // sort and merge overlapping brackets
+  const out = [];
+  for (const r of [...w].sort((x, y) => x[0] - y[0])) { const l = out[out.length - 1]; if (l && r[0] <= l[1]) l[1] = Math.max(l[1], r[1]); else out.push([...r]); }
+  return out;
+}
 fsTrack.addEventListener('pointerdown', (e) => {
   e.stopPropagation(); if (phase !== 'planning' || gameOver || modeOf(sel) === 'smart') return;
   const t = fsTime(e);
   if (e.button === 2) { const k = fsWinAt(t); if (k >= 0) { fireWins[sel].splice(k, 1); onCmdChanged(); } return; }
+  const edge = e.button === 0 ? fsEdgeAt(e) : null;
+  if (edge) { fsDrag = { edge, w: [...fireWins[sel][edge.k]] }; fireWins[sel].splice(edge.k, 1); fsTrack.setPointerCapture(e.pointerId); return; }
   if (e.button === 0) { fsDrag = { t0: t, w: [t, t] }; fsTrack.setPointerCapture(e.pointerId); }
 });
-fsTrack.addEventListener('pointermove', (e) => { if (!fsDrag) return; const t = fsTime(e); fsDrag.w = [Math.min(fsDrag.t0, t), Math.max(fsDrag.t0, t)]; scrub = { i: S.stepOf(t) }; });
+fsTrack.addEventListener('pointermove', (e) => {
+  if (!fsDrag) { fsTrack.style.cursor = modeOf(sel) !== 'smart' && fsEdgeAt(e) ? 'ew-resize' : ''; return; }
+  const t = fsTime(e);
+  if (fsDrag.edge) { const w = fsDrag.w; if (fsDrag.edge.side === 0) w[0] = Math.min(t, w[1] - CUT_SNAP); else w[1] = Math.max(t, w[0] + CUT_SNAP); w[0] = Math.max(0, +w[0].toFixed(1)); w[1] = Math.min(TURN_T, +w[1].toFixed(1)); }
+  else fsDrag.w = [Math.min(fsDrag.t0, t), Math.max(fsDrag.t0, t)];
+  scrub = { i: S.stepOf(t) };
+});
 fsTrack.addEventListener('pointerup', () => {
-  if (!fsDrag) return; const [a, b] = fsDrag.w; fsDrag = null; scrub = null;
-  if (b - a < 0.05) return; // a click, not a drag
-  const w = [...(fireWins[sel] ?? []), [a, b]].sort((x, y) => x[0] - y[0]), out = []; // merge overlapping brackets
-  for (const r of w) { const l = out[out.length - 1]; if (l && r[0] <= l[1]) l[1] = Math.max(l[1], r[1]); else out.push([...r]); }
-  fireWins[sel] = out; onCmdChanged();
+  if (!fsDrag) return; const [a, b] = fsDrag.w, edited = !!fsDrag.edge; fsDrag = null; scrub = null;
+  if (!edited && b - a < 0.05) return; // a click, not a drag
+  fireWins[sel] = fsMerge([...(fireWins[sel] ?? []), [a, b]]); onCmdChanged();
 });
 fsTrack.addEventListener('dblclick', () => { if (modeOf(sel) === 'smart' || !fireWins[sel]?.length) return; fireWins[sel] = []; onCmdChanged(); });
 fsTrack.addEventListener('contextmenu', (e) => e.preventDefault());
