@@ -262,7 +262,6 @@ function setStick(st, p) {
 
 const coastLine = makeLine(PAL.you.proj, 0.5, true);        // selected ship
 const foeCoastLine = makeLine(PAL.foe.proj, 0.35, true);    // its target
-const velLine = makeLine(0x9fe39f, 0.7);
 // High speed (user 2026-11-29): warn when stopping from the end of your plan takes more than 2 turns of full brake.
 // The sim's own brake autopilot (sim.js brakeCommand, cmd.brake) is run from the plan's end state until the ship is
 // below STOP.SPEED, so it's what pressing BRAKE next turn would really do. In the world: the brake path from the end
@@ -320,7 +319,6 @@ function stopFace() {
   marker('stopmk', warn ? 'foe' : 'you', `<span style="font:${warn ? 700 : 400} 11px Consolas,monospace;letter-spacing:1px;opacity:${warn ? 1 : 0.7}">STOP ${st.stopped ? st.turns.toFixed(1) : '>' + STOP.MAX}T</span>`, v(st.pos).add(new THREE.Vector3(0, 14, 0)));
 }
 
-const noseLine = makeLine(0xffffff, 0.35);
 // Firing aid = Scramble FiringAid.cs, values from level0: shown in planning while guns are ON.
 const FA = { DEFAULT: 0xff9400, GOOD: 0x0cc003, LINE_LEN: 500, LINE_ALPHA: 0.5, RING_STEP: 5, RING_COUNT: 3, RING_THICK: 0.8, SPIN_HZ: 6 };
 const gunLine = makeLine(FA.DEFAULT, FA.LINE_ALPHA);          // from the MOVING ghost, solid
@@ -1109,11 +1107,8 @@ function placeShips(ships) {
     const vw = views[s.id]; placeMesh(vw.mesh, s); setStick(vw.stick, s.pos);
     vw.mesh.visible = vw.stick.visible = s.hp > 0;
   }
-  const me = ships.find((s) => s.id === sel);
-  if (me) {
-    setLine(velLine, [me.pos, S.add(me.pos, S.scl(me.vel, 1.0))]);
-    setLine(noseLine, [me.pos, S.add(me.pos, S.scl(S.fwdOf(me.q), 300))]);
-  }
+  // (the selected ship's nose and velocity lines were removed 2026-11-30: they only moved during playback, so they
+  // stayed stuck on whichever ship was selected when the last turn finished; the user chose to drop them)
 }
 // Scramble AircraftHasInteractedWarning (stick + pedals unchanged and guns off), widened here to every
 // control, because throttle, retro and RCS are real orders in this game.
