@@ -164,12 +164,27 @@ function makeShipMesh(bodyColor, opts = {}) {
   pl.sxn = [rcs(new THREE.Vector3(1, 0, 0), new THREE.Vector3(1.6, 0, -3)), rcs(new THREE.Vector3(1, 0, 0), new THREE.Vector3(7.8, 0, 3))];
   pl.vy = [rcs(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, -1.2, -3)), rcs(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, -0.6, 3.5))];
   pl.vyn = [rcs(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1.4, -3)), rcs(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 3.4, 4.5))];
+  // kick (burst thruster, user 2026-12-01: "a big burst of thrust"): one big hot cone + glow, pointed opposite the push and
+  // fading over the 0.5 s burn (setPlumes, from the state's kk / kd)
+  pl.kick = cone(34, 4.2, 0xffc27a); pl.kick.visible = false; g.add(pl.kick);
+  pl.kickGlow = new THREE.Mesh(new THREE.SphereGeometry(2.2, 12, 8), plumeMat(0xfff0d0)); pl.kickGlow.material.opacity = 0.55; pl.kickGlow.visible = false; g.add(pl.kickGlow);
   g.userData.plumes = pl;
   const light = new THREE.PointLight(0x7fb6ff, 0, 40); light.position.z = 9; g.add(light); g.userData.engineLight = light;
+  const kl = new THREE.PointLight(0xffb060, 0, 160); g.add(kl); g.userData.kickLight = kl;
   return g;
 }
-function setPlumes(mesh, ctl, flicker) {
+const KICK_UP = new THREE.Vector3(0, -1, 0);
+function setPlumes(mesh, ctl, flicker, st = null) {
   const pl = mesh.userData.plumes; if (!pl) return;
+  if (pl.kick) { // burst thruster burning: exhaust opposite the push, full size at the start, shrinking as it burns out
+    const u = st?.kk > 0 && S.KICK_DIRS[st.kd] ? st.kk / S.KICK.STEPS : 0, on = u > 0;
+    pl.kick.visible = pl.kickGlow.visible = on; mesh.userData.kickLight.intensity = on ? 900 * u : 0;
+    if (on) {
+      const k = S.KICK_DIRS[st.kd], ex = new THREE.Vector3(-k[0], -k[1], -k[2]), s = (0.55 + 0.45 * u) * (0.9 + 0.1 * flicker);
+      pl.kick.quaternion.setFromUnitVectors(KICK_UP, ex); pl.kick.position.copy(ex).multiplyScalar(4); pl.kick.scale.set(s, s * (0.6 + 0.4 * u), s);
+      pl.kickGlow.position.copy(ex).multiplyScalar(7); pl.kickGlow.scale.setScalar(0.6 + 0.8 * u); mesh.userData.kickLight.position.copy(ex).multiplyScalar(8);
+    }
+  }
   const f = 0.85 + 0.15 * flicker;
   const sc = (m, x) => { m.visible = x > 0.02; m.scale.set(0.4 + 0.6 * x, x * f, 0.4 + 0.6 * x); };
   sc(pl.main, ctl.main); pl.retro.forEach((m) => sc(m, ctl.retro));
@@ -2167,7 +2182,7 @@ addEventListener('keydown', (e) => {
 // ---------------- main loop ----------------
 let last = performance.now(), clockT = 0;
 function interpState(h0, h1, u) {
-  return { id: h1.id, team: h1.team, name: h1.name, pos: S.add(h0.pos, S.scl(S.sub(h1.pos, h0.pos), u)), vel: S.add(h0.vel, S.scl(S.sub(h1.vel, h0.vel), u)), q: qq(h0.q).slerp(qq(h1.q), u).toArray(), ctl: h1.ctl, hp: h1.hp, ta: h1.ta };
+  return { id: h1.id, team: h1.team, name: h1.name, pos: S.add(h0.pos, S.scl(S.sub(h1.pos, h0.pos), u)), vel: S.add(h0.vel, S.scl(S.sub(h1.vel, h0.vel), u)), q: qq(h0.q).slerp(qq(h1.q), u).toArray(), ctl: h1.ctl, hp: h1.hp, ta: h1.ta, kk: h1.kk, kd: h1.kd };
 }
 function frame(now) {
   const dt = clamp((now - last) / 1000, 0, 0.05); last = now; clockT += dt; // rAF time can precede `last` on the first frame
@@ -2202,7 +2217,7 @@ function frame(now) {
     // scrubbing: every ghost (yours and the enemy's) at that moment; otherwise at the end of the turn
     for (const s of world.ships) { const vw = views[s.id], path = plans[s.id] ?? projs[s.id]; if (path && vw?.ghost.visible) placeMesh(vw.ghost, path[scrub ? Math.min(scrub.i, path.length - 1) : path.length - 1]); }
   }
-  states.forEach((st, k) => { if (!views[st.id]) return; setPlumes(views[st.id].mesh, st.hp > 0 ? st.ctl : S.neutralControls(), Math.sin(clockT * 50 + k)); aimTurrets(views[st.id].mesh, st); });
+  states.forEach((st, k) => { if (!views[st.id]) return; setPlumes(views[st.id].mesh, st.hp > 0 ? st.ctl : S.neutralControls(), Math.sin(clockT * 50 + k), st.hp > 0 ? st : null); aimTurrets(views[st.id].mesh, st); });
   fx.update(dt);
   drawGrip(lastActual, dt);
   applyHeldKeys(dt);
