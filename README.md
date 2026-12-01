@@ -1,69 +1,67 @@
-# Turnfighter — 6DoF turn-planning proof of concept
+# Turnfighter
 
-Scramble: Battle of Britain's plan → simulate → replay loop, with Newtonian 6DoF ship physics instead of aircraft physics.
+A turn-based space fighter game with full 6DoF Newtonian flight, in the browser (three.js, plain ES modules, no build step).
+Each turn you plan every ship in your squadron, commit, and all ships on both sides fly the same 2.3 s at once
+in a deterministic sim. Then you plan again.
 
-**▶ Play it in the browser: https://joshuajvb.github.io/turnfighter/** (mouse + keyboard; press H to hide the help box)
+**▶ Play it: https://joshuajvb.github.io/turnfighter/** (mouse + keyboard; H hides the help box)
 
-Run locally: Claude preview config `turnfighter` (python http.server on 127.0.0.1:8796 serving this folder), then open http://localhost:8796.
+Run locally: serve this folder on port 8796 (the Claude preview config `turnfighter` runs
+`python -m http.server` here), then open http://localhost:8796.
 
-## Files
-- `data/ships.js`, `data/weapons.js`, `data/scenarios.js` — ship types (thrust, rotation, HP, size, weapon mounts), weapon types,
-  and scenarios (who spawns where). The sim and the game read these; nothing ship-specific is hard-coded any more.
-- `spawn.js` — builds a match: scenario + approach (head-on / crossing / merge / bounced / pursuing) + distance + seed,
-  turned to a random 3D orientation. `objectives.js` — win / lose per scenario. Links: `?scenario=intercept&approach=crossing&seed=42`.
-- `checks/` — baseline logs; after a refactor, `node test_ai.mjs` / `node test_sim.mjs` must still match them.
-- `sim.js` — deterministic physics, ghost prediction, guns, turn resolution. The ghost runs the same `step()` as the real turn
-  (same idea as Scramble `Aircraft.PredictFlightpath`, Aircraft.cs:2516).
-- `ai.js` — enemy: tries ~170 candidate control sets, predicts each with the real sim, picks the best
-  (same idea as Scramble AIManager.cs:1080). Assumes the player repeats last turn's controls.
-- `main.js` / `index.html` — scene, cockpit controls, camera, HUD, turn loop.
-- `test_sim.mjs`, `test_ai.mjs` — `node test_sim.mjs` prints the physics checks.
+## Scenarios (`data/scenarios.js`)
+- **Instant Action, 3 v 3**: last squadron flying wins.
+- **Skirmish, Reinforcements**: the 3 v 3, plus two enemy fighters that jump in partway through.
+- **Intercept**: two bombers with a two-fighter escort are crossing the arena; destroy at least half before they get out.
+  The bombers defend themselves with flak turrets.
+- **Escort**: get at least half of your two bombers across the arena against four enemy fighters.
+  Your bombers are flown by the AI; you command the fighters.
 
-## Numbers
-From Scramble's game data (UnityPy + generated type trees, see claude/scramble_re/dump3.py):
-- turn = 2.3 s simulated (`_defaultMatchRules.TurnSimTime`), 0.02 s step → 115 frames
-- arena radius 1500 m (`BoundsRadius`)
-- control lag time constants: throttles 0.2 s (`SpitfireAerodynamics.ControlInputTimeConstants`); stick / pedals were 1.0 s there, now 0.5 s (user, 2026-11-28)
-- roll rate 89.7 °/s (Spitfire `MaxRollRateVsSpeed` peak)
-- colours from `StreamingAssets/Config/Palette*.txt` and `FlightPathConfig.txt`
+The menu also picks the approach (head-on, crossing, merge, bounced, pursuing), the start distance (1000 / 1500 / 2000 m)
+and the map (Open space, Asteroid fields, Big rock). Deep link: `?scenario=intercept&approach=crossing&seed=42`
+(also `distance=` and `map=`).
 
-Placeholders with no source (tune in `sim.js` `SHIP` / `GUN`): main 30 m/s², retro 100% of main (30), RCS 75% of main (22.5) — ratios set by the user 2026-11-28 (earlier 80% / 55%), `measure_momentum.mjs` prints what one turn of each buys; pitch 90 °/s, yaw 90 °/s (user 2026-11-28, was 45 / 30; matches roll),
-3 HP, hit sphere 12 m, guns 1000 m/s at 8 rounds/s.
+## Playing
+- **Planning a turn**: stick and pedals set pitch / roll / yaw, plus main, retro and RCS thrusters. The controls hold for
+  the whole turn unless you **cut** it: click your ribbon (or the turn bar) to start a new part with new controls.
+- **Squadron**: 1-5 / Tab / click to select a ship; click an enemy or F (enemy nearest screen centre) to set its target.
+  Set every ship, then Space or Enter commits them all.
+- **Firing**: G pulls the trigger; M switches the ship between SMART (fires only when a round would pass close to the
+  target) and FREE (fires the whole part, or inside windows you drag on the fire strip).
+- **Other keys**: W/S/A/D/Q/E and Shift/Ctrl move stick, pedals and main throttle (double-tap = full, hold Alt = finer);
+  B brake autopilot; X centre stick + pedals; Z zero throttles; U undo; R replay last turn; V camera on ghost / ship;
+  C camera follows ship rotation; T look at the target. The in-game help box lists the rest.
+- **Planning aids**: ghosts show where every ship ends the turn; dashed "could shoot" lines and red rings show where
+  enemy rounds could reach you; flak paths and bursts are shown in amber; caution lamps warn about speed, flak and rocks.
+- **After the match**: watch the full-match replay, or **Export match** to a small file. "Load replay" in the menu
+  (or dropping a file on the page) re-runs an exported match.
 
-## Stick (copy of Scramble's default "Cross of Control")
-From level0 `ControlSurfaces_v4` (TwinAxisMap + ControlSurfacesMouseInput; dump in claude/scramble_re/stick_ui):
-square box (user preference) with the plus-shaped track; dot rides only the horizontal arm (roll here; "turn" in Scramble), ring rides only the vertical arm
-(pitch; Scramble's CLIMB is at the bottom). Press on the cross and drag: relative, delta / (half screen) x 5, x 1 with
-the camera on the ghost. Black ticks = last turn's values (widened from Scramble's 4 px so they read at this size).
-W/S/A/D: 0.03 per frame held (Scramble controllerSensitivity). Sprites copied from the game into ui/.
-Not copied: per-turn control limits (Scramble's are full range unless pilot traits / stress reduce them), and the
-turn -> roll + yaw blend (Scramble's horizontal axis banks the plane; ours is plain roll, yaw is on the pedals).
+## Code
+- `sim.js`: deterministic physics, guns, flak, asteroid collisions, brake autopilot, turn resolution. The ghost
+  prediction runs the same step as the real turn.
+- `ai_zerog.js`: the enemy fighter pilot. It builds candidate plans from a wanted velocity (approach, then close fight),
+  predicts each with the real sim and keeps the best; pilot skill = how many cuts per turn it may use.
+  `ai_bomber.js`: the bomber pilot. `ai.js`: shared helpers (aiming, search) used by both.
+- `spawn.js` (builds a match: scenario + approach + distance + map + seed, reinforcement waves), `objectives.js` (win / lose).
+- `data/`: ships, weapons, scenarios, maps. Ship and weapon numbers live there, not in the sim.
+- `tuning.js`: named bomber-defence presets, so an exported match replays with the settings it was played with.
+- `matchrec.js` (match file format), `replay.js` (re-runs a match file; works in Node too).
+- `main.js` / `index.html`: scene, cockpit, HUD, menu, turn loop. `fx.js`: tracers, flak and hit effects.
+- `docs/`: design notes per feature; `STYLE.md` is the UI style guide (what colours, lines and shapes mean).
 
-## Firing aid (copy of Scramble FiringAid.cs, values from level0)
-Planning + guns ON only. Solid orange gun line (500 m) from the moving ghost, dashed one from the end-of-turn ghost.
-Three camera-facing rings (5 / 10 / 15 m, 0.8 m thick) at the enemy's lead point for the moving ghost's moment;
-aim error = perpendicular miss distance (EngagementDefinition.AimingError). The smallest ring the error fits in
-turns green (0.05, 0.75, 0.01) and spins at 6 Hz; the rest stay orange (1.06, 0.58, 0).
+## Checks and tools
+- `test_*.mjs` in the root (e.g. `node test_sim.mjs`) and `checks/` (determinism, replay, AI drills, flak and bomber
+  sweeps, map and fight-flow stats) run in Node. `ai_harness.mjs` plays one AI version against another on seeded matches.
+- `tools/map_preview.html`: tune asteroid-field layouts. `tools/web_glb.py`: makes the web copy of the asteroid model.
+- `playtests/`: exported matches from real games, used for tuning.
 
-## Camera
-Free by default: follows the ship's position, never its rotation (C turns rotation-follow back on).
+## Ideas parked
+See [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Squadrons (3v3, Scramble-style)
-Every ship of yours gets its own orders; one commit runs them all. Select with 1/2/3, Tab, a click on the ship or its
-roster row (Scramble: click, cycle, direct keys 1-4). Target: click an enemy (ship or roster row) or F = enemy nearest the
-centre of the view (Scramble's boresight rule, SelectionTargettingController.GetEnemyAnglesList). Default target = nearest.
-Roster flags "no new orders" (Scramble AircraftHasInteractedWarning; widened from stick + pedals to every control).
-Enemies: ai.js planShip per ship, keeps its target, avoids every hostile gun line and spaces out from wingmen.
-No friendly fire. Single-ship version kept as main.single-ship.bak.js.
-
-## Effects, asteroids, replay (slice 2, steps 4 + 6)
-- `fx.js`: NFC-style tracers / flak capsules / flak bursts / hit sparks from Nebulous textures (fx/).
-- Asteroids: `models/asteroids_rocky.glb` (Sosnowski pack, CC-BY, see models/CREDITS.md; web copy by tools/web_glb.py),
-  clusters placed per match by spawn.js, drawn as InstancedMesh per rock shape. In the physics (sim.js `setRocks`):
-  ships bounce and take 1 + impact speed / 30 damage, rounds stop, flak bursts, turrets need line of sight, the ghost
-  predicts impacts (warning on screen), the AI avoids them. Menu toggle "Asteroid cover"; link `rocks=0`.
-- Full-match replay from the result screen; click any control readout to type an exact value.
-- index.html gives our own modules a fresh `?v=` per page load so a browser never mixes old and new files.
-
-## Not in it
-Asteroid collision, fuel / heat, sensors / fog of war, friendly fire, sound, confirm-before-commit screen.
+## Credits and method notes
+- Scramble: Battle of Britain was the starting model for the plan → simulate → replay loop, the stick UI, and the
+  firing aid. A few values were taken from its game data and are still in use: the 2.3 s turn and 0.02 s physics step
+  (`sim.js` `SCRAMBLE`), the fighter roll rate 89.7 °/s (`data/ships.js`), and the bomber turrets started from its turret
+  definitions. The stick sprites in `ui/` come from it. The AI, flight model and most systems are our own.
+- Nebulous: Fleet Command: the look of the effects; the tracer, flak and explosion textures in `fx/` are from it.
+- Asteroids: "Asteroids Pack (rocky version)" by SebastianSosnowski, CC-BY 4.0 (see `models/CREDITS.md`).
