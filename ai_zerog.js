@@ -51,6 +51,10 @@ export const ZG = {
   CTRL_TAU_MIN: 0.5,  // s: the velocity goal is chased over the time left in the turn, but never faster than this
   CTRL_EPS: 0.04,     // a new decision within this of the current inputs (every axis) keeps the current ones: fewer parts
   CTRL_ROCK_LOOK: 1.5, // s of flight ahead checked for rocks; a rock there gets a full sideways push away from it
+  // burst thruster (sim.js KICK, 2026-12-01): with a charge, the best plan is also tried with a kick in each direction at
+  // each of KICK_TIMES (s into the turn); a kick plan must beat the best plain one by W_KICK score to spend a charge
+  W_KICK: 60,
+  KICK_TIMES: [0, 1.2],
 };
 const T = S.FRAMES_PER_TURN * S.SCRAMBLE.DT;
 const AIM_SCALES = [0.15, 0.3, 0.5, 0.75, 1];
@@ -116,6 +120,15 @@ function flyController(me, cand, tPath, Z) {
   return { path, parts };
 }
 
+// an order (one input set or parts) with a kick starting at t s: added to the part that starts at t, or a new part
+// there with the same inputs
+export function withKick(order, t, dir) {
+  const parts = Array.isArray(order) ? order.map((p) => ({ t: p.t, cmd: { ...p.cmd } })) : [{ t: 0, cmd: { ...order } }];
+  const k = parts.findIndex((p) => S.stepOf(p.t) === S.stepOf(t));
+  if (k >= 0) parts[k].cmd.kick = dir;
+  else { const j = parts.filter((p) => S.stepOf(p.t) < S.stepOf(t)).length; parts.splice(j, 0, { t, cmd: { ...parts[j - 1].cmd, kick: dir } }); }
+  return parts.length === 1 ? parts[0].cmd : parts;
+}
 // The velocity I want at the end of this turn (world frame), for the given phase and parameters.
 function wantedVelocity(me, tgtEnd, tgt, p, Z) {
   const to = S.sub(tgtEnd.pos, me.pos), r = S.len(to), u = S.scl(to, 1 / r);
@@ -217,10 +230,7 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
   const hPaths = Object.fromEntries(hostiles.map((h) => [h.id, h === target ? tPath : S.predict(h, assumedCmds[h.id] ?? h.ctl)]));
   const fPaths = friends.map((f) => S.predict(f, assumedCmds[f.id] ?? f.ctl));
   let best = null;
-  for (const cand of cands) {
-    let path;
-    if (cand.ctrl) { const f = flyController(me, cand, tPath, Z); path = f.path; cand.parts = f.parts; cand.c = f.parts[0].cmd; }
-    else path = S.predict(me, cand.c);
+  const scoreOf = (cand, path) => {
     let sc = 0;
     for (let i = 1; i < path.length; i++) if (path[i].rockHit) sc -= (Z.W_ROCK_HIT ?? W.rockImpact) * path[i].rockHit.damage;
     if (Z.COAST_LOOK && rocks.length) { // one-turn plans can't see a big rock until it's too late to stop
@@ -245,7 +255,24 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
     }
     // the velocity goal, at the end of the turn (dodge legs are exempt: they deliberately go off-plan for a turn)
     if (!cand.dg) sc -= S.len(S.sub(path[S.FRAMES_PER_TURN].vel, cand.vW)) * Z.W_VEL;
+    return sc;
+  };
+  for (const cand of cands) {
+    let path;
+    if (cand.ctrl) { const f = flyController(me, cand, tPath, Z); path = f.path; cand.parts = f.parts; cand.c = f.parts[0].cmd; }
+    else path = S.predict(me, cand.c);
+    const sc = scoreOf(cand, path);
     if (!best || sc > best.sc) best = { sc, path, cand };
+  }
+  // burst thruster: the best plan with a kick added (same controls), if one is worth a charge
+  if (me.kc > 0 && Z.W_KICK != null) {
+    const base = best.cand.parts && best.cand.parts.length > 1 ? best.cand.parts : best.cand.c;
+    let kb = null;
+    for (const t of Z.KICK_TIMES) for (const dir of Object.keys(S.KICK_DIRS)) {
+      const order = withKick(base, t, dir), path = S.predict(me, order), sc = scoreOf(best.cand, path) - Z.W_KICK;
+      if (sc > best.sc && (!kb || sc > kb.sc)) kb = { sc, path, order };
+    }
+    if (kb) best = { sc: kb.sc, path: kb.path, cand: { ...best.cand, kickOrder: kb.order } };
   }
   // fire if the nose comes within fireDeg of the lead at a check frame (as v1)
   let fire = false;
@@ -256,6 +283,8 @@ export function planShip(me, hostiles, friends, assumedCmds, opts = {}) {
   const dg = best.cand.dg;
   if (dg) { mem.dodgeOut = !(mem.dodge && mem.dodgeOut); mem.dodge = dg; } else { mem.dodgeOut = false; mem.dodge = null; }
   const mode = best.cand.c.brake ? 'brake' : dg ? (mem.dodgeOut ? 'dodge out' : 'dodge back') : phase;
+  if (best.cand.kickOrder) { const o = best.cand.kickOrder;
+    return { cmd: Array.isArray(o) ? o.map((x) => ({ t: x.t, cmd: { ...x.cmd, fire } })) : { ...o, fire }, targetId: target.id, mode: 'kick', parts: Array.isArray(o) ? o.length : 1, path: best.path }; }
   if (best.cand.parts && best.cand.parts.length > 1) // controller: the turn as parts (the trigger decision is still one per turn)
     return { cmd: best.cand.parts.map((x) => ({ t: x.t, cmd: { ...x.cmd, fire } })), targetId: target.id, mode, parts: best.cand.parts.length, path: best.path };
   return { cmd: { ...best.cand.c, fire }, targetId: target.id, mode, parts: 1, path: best.path };

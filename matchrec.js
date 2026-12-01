@@ -22,12 +22,23 @@ const r2 = (x) => Math.round(x * 100) / 100, r5 = (x) => Math.round(x * 1e5) / 1
 
 // v2 + fire window (2026-11-30): an input set with a fire window (sim.js inFireWindow) gets it as a 10th element,
 // [[a, b], ...] sim steps; files without it load as before.
-export function packCmd(c) { const v = CMD_KEYS.map((k) => (k === 'fire' || k === 'brake' ? (c[k] ? 1 : 0) : c[k] ?? 0)); return c.fw ? [...v, c.fw.map((r) => [...r])] : v; }
-export function unpackCmd(a) { const c = {}; CMD_KEYS.forEach((k, i) => { c[k] = k === 'fire' || k === 'brake' ? !!a[i] : a[i]; }); if (Array.isArray(a[CMD_KEYS.length])) c.fw = a[CMD_KEYS.length].map((r) => [...r]); return c; }
+// + kick (2026-12-01, sim.js KICK): an input set with a kick gets it as an 11th element (the 10th is the fire window or
+// null).
+export function packCmd(c) {
+  const v = CMD_KEYS.map((k) => (k === 'fire' || k === 'brake' ? (c[k] ? 1 : 0) : c[k] ?? 0));
+  if (c.kick) return [...v, c.fw ? c.fw.map((r) => [...r]) : null, c.kick];
+  return c.fw ? [...v, c.fw.map((r) => [...r])] : v;
+}
+export function unpackCmd(a) {
+  const c = {}; CMD_KEYS.forEach((k, i) => { c[k] = k === 'fire' || k === 'brake' ? !!a[i] : a[i]; });
+  if (Array.isArray(a[CMD_KEYS.length])) c.fw = a[CMD_KEYS.length].map((r) => [...r]);
+  if (typeof a[CMD_KEYS.length + 1] === 'string') c.kick = a[CMD_KEYS.length + 1];
+  return c;
+}
 // A turn order: one input set, or a list of parts [{ t, cmd }] (sim.js cmdAt). One part is stored as a plain input set.
 export function packOrder(o) { return Array.isArray(o) ? (o.length === 1 ? packCmd(o[0].cmd) : o.map((p) => [p.t, ...packCmd(p.cmd)])) : packCmd(o); }
 export function unpackOrder(a) { return Array.isArray(a[0]) ? a.map(([t, ...c]) => ({ t, cmd: unpackCmd(c) })) : unpackCmd(a); }
-export function packState(s) { return [...s.pos.map(r2), ...s.vel.map(r2), ...s.q.map(r5), r2(s.hp)]; }
+export function packState(s) { const v = [...s.pos.map(r2), ...s.vel.map(r2), ...s.q.map(r5), r2(s.hp)]; return s.kc == null ? v : [...v, s.kc, s.kr]; } // + kick charges, turns to the next
 
 export function createRecorder(meta) {
   const rec = { format: 'turnfighter-match', v: 2, meta: { ...meta, date: new Date().toISOString() }, turns: [], end: null };

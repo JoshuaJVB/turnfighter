@@ -149,16 +149,34 @@ function lagControls(actual, cmd, dt) {
   return out;
 }
 
+// ---------- burst thruster ("kick", docs/VARIETY-PLAN.md A, 2026-12-01) ----------
+// A part of a turn order may carry cmd.kick = one of KICK_DIRS: when that part starts, if the ship has a charge, it
+// spends it and pushes A m/s^2 along that body axis for STEPS sim steps (on top of its thrusters, no lag): 160 x 0.5 s
+// = 80 m/s, more than a whole turn of full main (69 m/s). MAX charges; while not full, one comes back every RECHARGE
+// turns (counted at the end of each turn). Only ships made with meta.kicks have it (scenario.kicks): the ship state
+// then carries kc (charges), kr (turns to the next charge), kk (steps of push left), kd (its direction).
+export const KICK = { A: 160, STEPS: 25, MAX: 2, RECHARGE: 4 };
+export const KICK_DIRS = { fwd: [0, 0, -1], back: [0, 0, 1], left: [-1, 0, 0], right: [1, 0, 0], up: [0, 1, 0], down: [0, -1, 0] };
+const kickState = (s) => (s.kc == null ? {} : { kc: s.kc, kr: s.kr, kk: s.kk ?? 0, kd: s.kd ?? null });
+// the kick that STARTS at step i of an order (1-based, like cmdAt), or null
+export function kickAt(order, i) {
+  if (!order) return null;
+  if (!Array.isArray(order)) return i === 1 ? order.kick ?? null : null;
+  for (const p of order) if (p.cmd.kick && stepOf(p.t) + 1 === i) return p.cmd.kick;
+  return null;
+}
+
 // id / team / name ride along on every state so multi-ship code can tell ships apart.
 export function makeShip(pos, fwd, vel = [0, 0, 0], up = [0, 1, 0], meta = {}) {
   const type = meta.type ?? 'fighter', d = shipDef(type);
   return { t: 0, pos: [...pos], vel: [...vel], q: qLookRotation(fwd, up), ctl: neutralControls(), hp: d.hp, wt: d.mounts.map(() => 0),
-    ta: d.mounts.map((m) => (m.type === 'turret' ? [m.restAz ?? 0, m.restEl ?? 0] : null)), sc: 0, type, id: meta.id, team: meta.team, name: meta.name };
+    ta: d.mounts.map((m) => (m.type === 'turret' ? [m.restAz ?? 0, m.restEl ?? 0] : null)), sc: 0, type, id: meta.id, team: meta.team, name: meta.name,
+    ...(meta.kicks ? { kc: KICK.MAX, kr: KICK.RECHARGE, kk: 0, kd: null } : {}) };
 }
 // per-mount fire timers and turret angles, plus the shot counter that seeds weapon spread
 const timers = (s) => (s.wt ? [...s.wt] : defOf(s).mounts.map(() => 0));
 const turretAngles = (s) => (s.ta ? s.ta.map((a) => (a ? [...a] : null)) : defOf(s).mounts.map((m) => (m.type === 'turret' ? [m.restAz ?? 0, m.restEl ?? 0] : null)));
-export function cloneShip(s) { return { t: s.t, pos: [...s.pos], vel: [...s.vel], q: [...s.q], ctl: { ...s.ctl }, hp: s.hp, wt: timers(s), ta: turretAngles(s), sc: s.sc ?? 0, type: s.type, id: s.id, team: s.team, name: s.name }; }
+export function cloneShip(s) { return { t: s.t, pos: [...s.pos], vel: [...s.vel], q: [...s.q], ctl: { ...s.ctl }, hp: s.hp, wt: timers(s), ta: turretAngles(s), sc: s.sc ?? 0, type: s.type, id: s.id, team: s.team, name: s.name, ...kickState(s) }; }
 
 // One fixed physics step. Returns a NEW state.
 // ---------- brake autopilot (cmd.brake) ----------
@@ -193,16 +211,20 @@ export function brakeCommand(s, base = neutralControls()) {
   return c;
 }
 
-export function step(s, cmd, dt = SCRAMBLE.DT) {
+// kick: the kick starting this step (kickAt), if any
+export function step(s, cmd, dt = SCRAMBLE.DT, kick = null) {
   const D = defOf(s);
   if (cmd.brake) cmd = brakeCommand(s, cmd);
   const ctl = lagControls(s.ctl, cmd, dt);
+  const ks = kickState(s);
+  if (kick && ks.kc > 0 && KICK_DIRS[kick]) { ks.kc--; ks.kk = KICK.STEPS; ks.kd = kick; }
   // body-frame acceleration
   const aBody = [
     ctl.strafe * D.A_RCS,
     ctl.vert * D.A_RCS,
     -(ctl.main * D.A_MAIN) + ctl.retro * D.A_RETRO, // forward is -Z, retro pushes +Z
   ];
+  if (ks.kk > 0) { const k = KICK_DIRS[ks.kd]; for (let j = 0; j < 3; j++) aBody[j] += k[j] * KICK.A; ks.kk--; }
   const acc = qrot(s.q, aBody);
   // semi-implicit Euler (velocity first) - exact for constant acceleration per step order
   const vel = add(s.vel, scl(acc, dt));
@@ -231,7 +253,7 @@ export function step(s, cmd, dt = SCRAMBLE.DT) {
     }
     p2 = add(k.pos, scl(n, minD));
   }
-  return { t: s.t + dt, pos: p2, vel: v2, q, ctl, hp, wt: timers(s), ta: turretAngles(s), sc: s.sc ?? 0, type: s.type, id: s.id, team: s.team, name: s.name, acc, w, rockHit };
+  return { t: s.t + dt, pos: p2, vel: v2, q, ctl, hp, wt: timers(s), ta: turretAngles(s), sc: s.sc ?? 0, type: s.type, id: s.id, team: s.team, name: s.name, ...ks, acc, w, rockHit };
 }
 
 // Turn orders (docs/CUTS-PLAN.md, 2026-11-29). An order is either ONE input set held for the whole turn, or a list of
@@ -248,12 +270,13 @@ export function cmdAt(order, i) {
 // Optional fire window on an input set (2026-11-30, FREE brackets / SMART fire): fw = [[a, b], ...] sim steps (1-based,
 // inclusive) of THIS turn in which the fixed guns may fire; the trigger (fire) must still be on. No fw = the whole turn.
 export const inFireWindow = (fw, i) => fw.some(([a, b]) => i >= a && i <= b);
-export const lastCmd = (order) => (Array.isArray(order) ? order[order.length - 1].cmd : order);
+// (a kick is one-shot: it is never carried into the next turn or into a 'repeats last turn' guess)
+export const lastCmd = (order) => { const c = Array.isArray(order) ? order[order.length - 1].cmd : order; if (!c?.kick) return c; const { kick, ...rest } = c; return rest; };
 // Predict `frames` states flying `order` (one input set or a list of parts). states[0] is the input state (like Scramble).
 export function predict(s, order, frames = FRAMES_PER_TURN + 1) {
   const out = [cloneShip(s)];
   let cur = s;
-  for (let i = 1; i < frames; i++) { cur = step(cur, cmdAt(order, i)); out.push(cur); }
+  for (let i = 1; i < frames; i++) { cur = step(cur, cmdAt(order, i), SCRAMBLE.DT, kickAt(order, i)); out.push(cur); }
   return out;
 }
 
@@ -359,7 +382,7 @@ export function resolveTurn(world, cmds) {
   for (let i = 1; i <= FRAMES_PER_TURN; i++) {
     const next = ships.map((s) => {
       const c = s.hp > 0 ? (cmdAt(cmds[s.id], i) ?? neutralControls()) : neutralControls();
-      const n = step(s, c); if (s.hp <= 0) n.hp = 0;
+      const n = step(s, c, dt, s.hp > 0 ? kickAt(cmds[s.id], i) : null); if (s.hp <= 0) n.hp = 0;
       if (n.rockHit && s.hp > 0) events.push({ frame: i, type: 'rock', on: s.id, damage: n.rockHit.damage, pos: n.rockHit.pos });
       defOf(s).mounts.forEach((mount, k) => {
         const w = WEAPONS[mount.weapon];
@@ -418,6 +441,8 @@ export function resolveTurn(world, cmds) {
     bullets = keep; ships = next;
     hist.push(snapshot(ships, bullets));
   }
+  // kick charges come back at the end of the turn (so the next turn's planning sees them)
+  for (const s of ships) if (s.kc != null) { if (s.kc < KICK.MAX && --s.kr <= 0) { s.kc++; s.kr = KICK.RECHARGE; } else if (s.kc >= KICK.MAX) s.kr = KICK.RECHARGE; }
   return { hist, events, world: { ships, bullets } };
 }
 // One trigger pull of a weapon: a single round (gun), a cone of pellets (pellets), or a fused shell (flak).

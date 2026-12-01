@@ -16,12 +16,12 @@ export function replayRecord(rec, { keepHist = false } = {}) {
   const info = buildMatch(SCENARIOS[m.scenario], { approach: m.approach, distance: m.distance, seed: m.seed, rocks: m.rocks, map: m.map });
   for (const e of info.ships) e.type = m.ships?.find((x) => x.id === e.id)?.type ?? e.type; // the types it was played with
   S.setRocks(info.rocks);
-  let world = { ships: info.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase() })), bullets: [] };
+  let world = { ships: info.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase(), kicks: e.kicks })), bullets: [] };
   const exits = Object.fromEntries(info.ships.filter((e) => e.exit).map((e) => [e.id, e.exit]));
   let maxErr = 0, worst = null;
   const turns = [];
   for (const t of rec.turns) {
-    for (const e of arrivals(info, t.n, world.ships)) world.ships.push(S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name })); // reinforcements
+    for (const e of arrivals(info, t.n, world.ships)) world.ships.push(S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name, kicks: e.kicks })); // reinforcements
     // compare the recorded start-of-turn state with the re-run (positions in m, rounded to cm in the record)
     for (const [id, st] of Object.entries(t.s)) {
       const sh = world.ships.find((x) => x.id === id);

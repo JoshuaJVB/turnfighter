@@ -26,6 +26,9 @@ and the map (Open space, Asteroid fields, Big rock). Deep link: `?scenario=inter
   the whole turn unless you **cut** it: click your ribbon (or the turn bar) to start a new part with new controls.
 - **Squadron**: 1-5 / Tab / click to select a ship; click an enemy or F (enemy nearest screen centre) to set its target.
   Set every ship, then Space or Enter commits them all.
+- **Kick (burst thruster)**: six switches under RCS strafe (FWD / AFT / UP / DN / L / R) arm a hard 0.5 s push (80 m/s)
+  when the part you're editing starts; cut the turn to kick mid-turn. Every fighter has two charges, and a spent one comes
+  back after 4 turns. The enemy AI uses them too.
 - **Firing**: G pulls the trigger; M switches the ship between SMART (fires only when a round would pass close to the
   target) and FREE (fires the whole part, or inside windows you drag on the fire strip).
 - **Other keys**: W/S/A/D/Q/E and Shift/Ctrl move stick, pedals and main throttle (double-tap = full, hold Alt = finer);

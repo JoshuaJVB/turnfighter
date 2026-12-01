@@ -96,6 +96,10 @@
   button.hxw.go { background:#1d4a2a; color:#9fe39f; } button.hxw.go:hover { background:#256136; } button.hxw:disabled { opacity:.4; }
   button.hx.lit { background:#ffd84a; color:#2a2002; } /* FINE: yellow = focus */
   #fmCtl { cursor:pointer; line-height:0; }
+  /* burst thruster switches around RCS strafe (main.js drawKick): only in matches with kicks */
+  .kickSw { display:none; } #cockpit.kicks .kickSw { display:block; } svg.kickSw { cursor:pointer; }
+  #kickBox { margin-top:6px; text-align:center; } #kickBox svg.kickSw + svg.kickSw { margin-top:2px; } /* the two rows of three, together under RCS strafe */
+  .kpip { width:7px; height:7px; border-radius:50%; background:#ff9d2e; display:inline-block; } .kpip.off { background:#2a3442; }
   #fireStrip { height:12px; margin-top:-6px; } #fsTrack { position:relative; height:100%; background:#0b131c; border:1px solid var(--line); border-radius:3px; cursor:crosshair; overflow:hidden; }
   #fireStrip.smart #fsTrack { cursor:default; }
   .fsOn { position:absolute; top:2px; bottom:2px; background:#c8323d; pointer-events:none; } .fsOn.smart { background:#0cc003; } .fsOn.held { background:#3d2328; }
@@ -208,6 +212,7 @@
   <kbd>C</kbd> camera follows ship rotation on / off (off by default) &nbsp; <kbd>T</kbd> look at enemy<br>
   <kbd>RMB</kbd>/<kbd>LMB</kbd> drag in space: orbit &nbsp; wheel: zoom<br>
   <kbd>W</kbd>/<kbd>S</kbd> hold to push / pull &nbsp; <kbd>A</kbd>/<kbd>D</kbd> hold to roll &nbsp; <kbd>Q</kbd>/<kbd>E</kbd> hold for pedals &nbsp; <kbd>Shift</kbd>/<kbd>Ctrl</kbd> main throttle<br>Double-tap any of these = all the way. Hold <kbd>Alt</kbd> = every input ×5 finer.<br>Pitch and yaw are relative to the ship, not the world.<br>
+  <b style="color:#fff">Kick:</b> the six switches under RCS strafe arm a burst thruster for the part you're editing: a hard 0.5 s push (80 m/s) that way when the part starts. Two charges per fighter (pips in the roster); a spent one comes back after 4 turns. Enemy fighters have them too.<br>
   <kbd>B</kbd> brake autopilot (turns and burns to a stop) &nbsp; <kbd>X</kbd> centre stick + pedals &nbsp; <kbd>Z</kbd> zero all throttles &nbsp; <kbd>R</kbd> replay last turn &nbsp; <kbd>U</kbd> undo<br>
   Stick: press on the cross and drag; it moves from where it was. Camera on ghost (<kbd>V</kbd>) = 5× finer. Black ticks = last turn.<br>Double-click a control to zero it. Wheel over a control nudges it.<br>
   <kbd>H</kbd> hide this
@@ -241,7 +246,7 @@
   <div class="ctl"><div class="lbl">Retro</div><div class="throttle retro" id="thrRetro"></div><div class="val" id="vRetro"></div></div>
   <div class="sep"></div>
   <div class="ctl"><div class="lbl">RCS vertical</div><div class="throttle centered" id="thrVert"></div><div class="val" id="vVert"></div></div>
-  <div class="ctl" style="justify-content:center"><div class="lbl">RCS strafe</div><div class="hthrottle" id="thrStrafe"></div><div class="val" id="vStrafe"></div></div>
+  <div class="ctl" style="justify-content:center"><div class="lbl">RCS strafe</div><div class="hthrottle" id="thrStrafe"></div><div class="val" id="vStrafe"></div><div class="kickSw" id="kickBox"><svg class="kickSw" id="kickTop" viewBox="0 0 150 22" width="150" height="22"><title>Burst thruster: flip a switch for a hard 0.5 s kick (80 m/s) that way when this part starts; flip it back to cancel. To kick mid-turn, cut the turn there first. Each kick spends a charge; a spent charge comes back after 4 turns.</title></svg><svg class="kickSw" id="kickBot" viewBox="0 0 150 22" width="150" height="22"><title>Burst thruster: flip a switch for a hard 0.5 s kick (80 m/s) that way when this part starts; flip it back to cancel. To kick mid-turn, cut the turn there first. Each kick spends a charge; a spent charge comes back after 4 turns.</title></svg><div class="val" id="vKick"></div></div></div>
   <div class="sep"></div>
   <div class="ctl"><div class="lbl">Pedals — yaw</div><div class="pedals" id="pedals"></div><div class="val" id="vYaw"></div></div>
   <div class="ctl"><div class="lbl">Stick — pitch / roll (pull back = nose up)</div><div class="cross" id="cross"></div><div class="val" id="vStick"></div></div>

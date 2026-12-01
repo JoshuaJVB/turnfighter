@@ -46,6 +46,10 @@ Brightness carries **time**, not meaning: a threat line is faint (28%) until its
 - **Toggle switch** (fire mode, M): a small bat-handle toggle lying sideways under the grip, lever left = FREE (red
   label), right = SMART (green label, the default). SMART fires when a round would pass close: inside the dashed red
   ring on the scope (3 target sizes + the weapon's spread cone; `SMART_FIRE.CLOSE_X` in main.js).
+- **Kick switches** (burst thruster, 2026-12-01): six bat toggles in the same style, two rows of three under RCS
+  strafe (FWD UP L / AFT DN R). Lever right + orange label and frame = a kick armed on this part. Under them "KICK" with
+  orange charge pips (the same pips in the roster, for both sides); with no charges the switches dim and the line says
+  when the next one is back. The whole column sits centred beside RCS vertical (user 2026-12-01).
 - **FIRE strip** under the turn bar: red = guns may fire, dark red = window open but trigger off, yellow brackets =
   your FREE brackets, green = SMART close-pass moments.
 - **Framed caution panel** (hard border, stripes inside, condensed caps): one alert at the top of the screen,

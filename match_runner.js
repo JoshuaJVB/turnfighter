@@ -47,7 +47,7 @@ export function runMatch({ scenario, seed, rocks = true, map, approach = 'random
   // pilots: give AI ships the scenario's per-ship pilot skill (scenario.pilots); off by default so harness A/B runs stay as before
   const m = buildMatch(scenario, { approach, distance, seed, rocks, map });
   S.setRocks(m.rocks);
-  let world = { ships: m.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase() })), bullets: [] };
+  let world = { ships: m.ships.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase(), kicks: e.kicks })), bullets: [] };
   const exits = Object.fromEntries(m.ships.filter((e) => e.exit).map((e) => [e.id, e.exit]));
   const escaped = [], last = {}, targets = {}, mem = {};
   for (const s of world.ships) last[s.id] = { ...S.neutralControls(), main: 0.3 };
@@ -56,7 +56,7 @@ export function runMatch({ scenario, seed, rocks = true, map, approach = 'random
   let res = null, turn;
   for (turn = 1; turn <= maxTurns; turn++) {
     for (const e of arrivals(m, turn, world.ships)) { // reinforcements (spawn.js)
-      world.ships.push(S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name }));
+      world.ships.push(S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name, kicks: e.kicks }));
       team[e.id] = e.side; last[e.id] = { ...S.neutralControls(), main: 0.3 };
     }
     const live = (tm) => world.ships.filter((s) => s.team === tm && s.hp > 0);

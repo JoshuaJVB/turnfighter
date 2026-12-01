@@ -51,7 +51,10 @@ function approachGeometry(type, D, r) {
 //  - bombers get an exit point straight ahead, far enough to cross the arena (BOMBER_RUN m from their start)
 const BOMBER_RUN = 2600;
 // mapDef: an unsaved map definition to use instead of MAPS[map] (tools/map_preview.html)
+// burst thrusters (sim.js KICK): every fighter has them unless a scenario sets kicks: false (default since 2026-12-01,
+// user: "make the kick apply to the rest of the scenarios and be a default part of the hud and game now")
 export function buildMatch(scenario, { approach = 'random', distance = 'medium', seed = 1, rocks = true, map, mapDef } = {}) {
+  const kicks = scenario.kicks ?? true;
   map = mapOf({ map, rocks });
   const r = rng(hashStr(String(seed)));
   const types = Object.keys(APPROACHES);
@@ -85,14 +88,14 @@ export function buildMatch(scenario, { approach = 'random', distance = 'medium',
         const prefix = isBomb ? side + 'b' : side;
         const n = ++count[prefix];
         const id = `${prefix}${n}`;
-        const e = { id, side, type, pos, fwd: fwdW, up: upW, vel: S.scl(fwdW, speed), name: id.toUpperCase() };
+        const e = { id, side, type, pos, fwd: fwdW, up: upW, vel: S.scl(fwdW, speed), name: id.toUpperCase(), ...(kicks && !isBomb ? { kicks: true } : {}) };
         if (isBomb) e.exit = S.add(pos, S.scl(fwdW, BOMBER_RUN));
         ships.push(e);
       });
     }
   }
   return { ships, approach: ap, distance, seed, D, map, rocks: placeTerrain(mapDef ?? MAPS[map] ?? MAPS.open, ships, D, String(seed)),
-    waves: planWaves(scenario, seed) };
+    waves: planWaves(scenario, seed), kicks };
 }
 
 // ---------- reinforcement waves (2026-11-30, user: "lets try mid-fight reinforcements first") ----------
@@ -140,7 +143,7 @@ export function arrivals(info, t, ships) {
       let id; do id = `${w.side}${++n}`; while (taken.has(id));
       taken.add(id);
       const pos = S.add(best.at, S.qrot(fq, FIGHTER_V[j % FIGHTER_V.length]));
-      out.push({ id, side: w.side, type, pos, fwd, up, vel: S.scl(fwd, WAVE.SPEED), name: id.toUpperCase(), wave: w.k });
+      out.push({ id, side: w.side, type, pos, fwd, up, vel: S.scl(fwd, WAVE.SPEED), name: id.toUpperCase(), wave: w.k, ...(info.kicks ? { kicks: true } : {}) });
     });
   }
   return out;

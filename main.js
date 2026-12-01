@@ -755,7 +755,7 @@ let exits = {}, escaped = [];            // bomber exit points (from the scenari
 const ESCAPE_RADIUS = 200;               // m from its exit point: the bomber has escaped and leaves the fight
 // A scenario's ship list -> live sim ships (side 'a' = player, 'b' = AI)
 function buildWorld(entries) {
-  return { ships: entries.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase() })), bullets: [] };
+  return { ships: entries.map((e) => S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name ?? e.id.toUpperCase(), kicks: e.kicks })), bullets: [] };
 }
 // Ships you command: your side's fighters. Your bombers fly themselves (AI) toward their exit.
 const commandable = (sh) => sh.team === 'a' && S.defOf(sh).role !== 'bomber';
@@ -861,7 +861,7 @@ function cutAt(t) {
   const p = cmds[sel]; if (!p || phase !== 'planning') return;
   t = snapT(t, CUT_SNAP, TURN_T - CUT_SNAP);
   const j = p.findIndex((x) => Math.abs(x.t - t) < 1e-6); if (j >= 0) return selectPart(j);
-  const k = partAt(p, t); p.splice(k + 1, 0, { t, cmd: { ...p[k].cmd } }); selectPart(k + 1);
+  const k = partAt(p, t), { kick, ...c } = p[k].cmd; p.splice(k + 1, 0, { t, cmd: c }); selectPart(k + 1); // a kick stays on its own part
 }
 // remove cut k (k >= 1): the part before it carries on to the next cut
 function removeCut(k) {
@@ -1214,7 +1214,7 @@ let replayingOld = false;
 function arriveWaves() {
   const list = arrivals(matchInfo, turn, world.ships); if (!list.length) return;
   for (const e of list) {
-    const s = S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name });
+    const s = S.makeShip(e.pos, e.fwd, e.vel, e.up, { id: e.id, team: e.side, type: e.type, name: e.name, kicks: e.kicks });
     world.ships.push(s); makeView(s);
     lastCmds[s.id] = { ...S.neutralControls(), main: commandable(s) ? 0 : 0.3 };
     if (commandable(s)) cmds[s.id] = [{ t: 0, cmd: { ...lastCmds[s.id] } }];
@@ -1330,6 +1330,7 @@ function replayLast() {
 }
 
 // ---------------- roster (your ships + enemies) ----------------
+const kickPipsHtml = (s) => (s.kc == null ? '' : `<span class="kpips" title="Burst thruster charges${s.kc < S.KICK.MAX ? `; next back in ${s.kr} turn${s.kr === 1 ? '' : 's'}` : ''}">${Array.from({ length: S.KICK.MAX }, (_, i) => `<span class="kpip ${i < s.kc ? '' : 'off'}"></span>`).join('')}</span>`);
 function buildRoster() {
   const el = document.getElementById('roster'); if (!el || !world) return;
   // HP is a number now (flak and pellets will do partial damage): draw it as a bar
@@ -1339,7 +1340,7 @@ function buildRoster() {
   world.ships.filter(commandable).forEach((s, i) => {
     const dead = s.hp <= 0, t = dead ? null : targetShip(s.id);
     const warn = !dead && noNewOrders(s.id);
-    h += `<div class="rr ${s.id === sel ? 'sel' : ''} ${dead ? 'dead' : ''}" data-id="${s.id}"><b>${i + 1}</b> ${s.name} <span class="hp">${pips(s.hp, '#3990FF', s)}</span>` +
+    h += `<div class="rr ${s.id === sel ? 'sel' : ''} ${dead ? 'dead' : ''}" data-id="${s.id}"><b>${i + 1}</b> ${s.name} <span class="hp">${pips(s.hp, '#3990FF', s)}</span>${dead ? '' : kickPipsHtml(s)}` +
       `<span class="tg">${dead ? 'destroyed' : '→ ' + (t ? t.name : '-')}</span>${cmds[s.id]?.some((x) => x.cmd.fire) && !dead ? '<span class="fire">GUNS</span>' : ''}${cmds[s.id]?.some((x) => x.cmd.brake) && !dead ? '<span class="fire" style="color:#9fe39f">BRAKE</span>' : ''}` +
       `${warn ? '<span class="warn" title="No new orders: every control unchanged from last turn and guns off">⚠ no new orders</span>' : ''}</div>`;
   });
@@ -1352,7 +1353,7 @@ function buildRoster() {
   h += '<div class="rh" style="margin-top:6px">ENEMIES <span>click / F to target</span></div>';
   escaped.filter((s) => s.team === 'b').forEach((s) => { h += `<div class="rr foe dead">${s.name} <span class="tg">escaped</span></div>`; });
   world.ships.filter((s) => s.team === 'b').forEach((s) => {
-    h += `<div class="rr foe ${s.hp <= 0 ? 'dead' : ''} ${targetShip()?.id === s.id ? 'tgt' : ''}" data-id="${s.id}">${s.name} <span class="hp">${pips(s.hp, '#FF394B', s)}</span>${targetShip()?.id === s.id ? '<span class="tg">your target</span>' : ''}</div>`;
+    h += `<div class="rr foe ${s.hp <= 0 ? 'dead' : ''} ${targetShip()?.id === s.id ? 'tgt' : ''}" data-id="${s.id}">${s.name} <span class="hp">${pips(s.hp, '#FF394B', s)}</span>${s.hp > 0 ? kickPipsHtml(s) : ''}${targetShip()?.id === s.id ? '<span class="tg">your target</span>' : ''}</div>`;
   });
   el.innerHTML = h;
   el.querySelectorAll('.rr').forEach((r) => r.onclick = () => {
@@ -1715,6 +1716,7 @@ function syncControls(actual) {
   setReadout('vYaw', numSpan('yaw'));
   lastActual = actual; drawGrip(actual, 0); drawFireSwitch();
   const bb = document.getElementById('btnBrake'); bb.innerHTML = cmd.brake ? 'BRAKE<br>ON' : 'BRAKE'; bb.classList.toggle('brake', !!cmd.brake);
+  drawKick();
   document.getElementById('cockpit').classList.toggle('braking', !!cmd.brake);
 }
 // ---- typed values: click a readout number, type a percentage (decimals OK), Enter / click away applies, Esc cancels ----
@@ -1740,6 +1742,35 @@ document.getElementById('cockpit').addEventListener('click', (e) => {
   inp.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') finish(true); else if (ev.key === 'Escape') finish(false); });
   inp.addEventListener('blur', () => finish(true));
 });
+// Burst thruster (sim.js KICK, 2026-12-01, every scenario): the switches set cmd.kick on the part you're editing; it
+// fires when that part starts. Charges: one pip each; with none left the pad greys out and says when the next is back.
+// six bat switches (the FREE / SMART switch's style), three above and three below RCS strafe; each cell is 50 px wide:
+// label, then the switch (lever right = armed). Opposites share a column: FWD / AFT, UP / DN, L / R.
+const KICK_ROWS = { kickTop: [['fwd', 'FWD'], ['up', 'UP'], ['left', 'L']], kickBot: [['back', 'AFT'], ['down', 'DN'], ['right', 'R']] };
+function kickSwitch(x, d, label, on, dim) {
+  const cx = x + 34, cy = 11, tip = on ? cx + 9 : cx - 9, lab = on ? '#ff9d2e' : dim ? '#34404e' : '#7d8ea3';
+  return `<g data-d="${d}" opacity="${dim ? 0.45 : 1}"><rect x="${x}" y="0" width="50" height="22" fill="transparent"/>` +
+    `<text x="${x + 18}" y="15" text-anchor="end" font-size="9" font-weight="700" letter-spacing="1" fill="${lab}">${label}</text>` +
+    `<rect x="${cx - 13}" y="4" width="26" height="14" rx="2" fill="#101924" stroke="${on ? '#ff9d2e' : '#2a3a4c'}"/>` +
+    `<polygon points="${cx},${cy - 5} ${cx + 4.5},${cy - 2.5} ${cx + 4.5},${cy + 2.5} ${cx},${cy + 5} ${cx - 4.5},${cy + 2.5} ${cx - 4.5},${cy - 2.5}" fill="#2a3442" stroke="#8aa0b8"/>` +
+    `<path d="M${cx},${cy - 1.2} L${tip},${cy - 2} L${tip},${cy + 2} L${cx},${cy + 1.2} Z" fill="#c9d6e6" stroke="#8aa0b8" stroke-width=".7"/>` +
+    `<circle cx="${tip}" cy="${cy}" r="2.6" fill="${on ? '#ffd08a' : '#e8eef6'}" stroke="#8aa0b8" stroke-width=".7"/></g>`;
+}
+function drawKick() {
+  const on = !!matchInfo?.kicks; document.getElementById('cockpit').classList.toggle('kicks', on); if (!on || !cmd) return;
+  const s = selShip(), kc = s?.kc ?? 0, dim = kc === 0;
+  for (const [id, row] of Object.entries(KICK_ROWS)) {
+    const svg = document.getElementById(id), key = `${cmd.kick ?? ''}|${dim}`;
+    if (svg.dataset.k === key) continue; svg.dataset.k = key;
+    const title = svg.querySelector('title')?.outerHTML ?? '';
+    svg.innerHTML = title + row.map(([d, label], i) => kickSwitch(i * 50, d, label, cmd.kick === d, dim && cmd.kick !== d)).join('');
+  }
+  // charges this order would need vs what the ship has
+  const used = (cmds[sel] ?? []).filter((x) => x.cmd.kick).length;
+  document.getElementById('vKick').innerHTML = `KICK ${s ? kickPipsHtml(s) : ''}` + (kc === 0 ? ` next in ${s?.kr ?? '?'} turn${s?.kr === 1 ? '' : 's'}` : used > kc ? ` only ${kc}: the later kick won't fire` : '');
+}
+function setKick(d) { if (phase !== 'planning' || gameOver || !cmd || !matchInfo?.kicks) return; if (cmd.kick === d) delete cmd.kick; else if ((selShip()?.kc ?? 0) > 0) cmd.kick = d; else return; onCmdChanged(); }
+for (const id of Object.keys(KICK_ROWS)) document.getElementById(id).addEventListener('click', (e) => { const g = e.target.closest('[data-d]'); if (g) setKick(g.dataset.d); });
 // Brake autopilot (sim.js brakeCommand): turn nose or tail onto the direction of travel, then retro / main to a stop.
 function toggleBrake() { if (phase !== 'planning' || gameOver || !cmd) return; cmd.brake = !cmd.brake; onCmdChanged(); }
 document.getElementById('btnBrake').onclick = toggleBrake;
