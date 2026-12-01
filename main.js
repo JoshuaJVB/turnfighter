@@ -134,9 +134,50 @@ function updateDust() {
 }
 
 // ---------------- ship model ----------------
+// The fighter model (2026-12-01, built by the user in Blender: models/fighter_v1.glb, source models/src/fighter_v1.blend).
+// Same axes as the sim (nose -Z, up +Y, metres). Empties under 'Mounts' carry extras { kind: main | retro | rcs | gun,
+// group }; each mount's local +Y is the way its exhaust (or round) leaves. Loaded before anything is drawn; if it
+// fails, the old procedural fighter is used.
+const FIGHTER_MODEL = await new GLTFLoader().loadAsync('models/fighter_v1.glb').then((g) => g.scene, (e) => { console.warn('[ship] fighter_v1.glb failed, using the old shape', e); return null; });
+const TEAM_PAINT = new Set(['Material', '']); // hull parts painted in the team colour (the rest keep their own materials)
+const RCS_TORQUE_LOOK = 0.6; // RCS jets that would turn the ship the commanded way also glow, at this share (readability)
+function makeFighterModel(bodyColor, opts) {
+  const g = new THREE.Group(), m = FIGHTER_MODEL.clone(true); g.add(m);
+  const ghostMat = opts.ghost ? new THREE.MeshBasicMaterial({ color: opts.ghostColor, transparent: true, opacity: opts.ghostAlpha, depthWrite: false }) : null;
+  const paint = new THREE.MeshStandardMaterial({ color: bodyColor, metalness: 0.4, roughness: 0.5 });
+  const mounts = [];
+  m.traverse((o) => {
+    if (o.isMesh) {
+      if (ghostMat) o.material = ghostMat;
+      else if (TEAM_PAINT.has(o.material?.name ?? '')) o.material = paint;
+    } else if (o.userData?.kind) mounts.push(o);
+  });
+  if (opts.ghost) return g;
+  m.updateMatrixWorld(true);
+  const pl = { jets: [] };
+  const cone = (len, r, color) => { const c = new THREE.Mesh(new THREE.ConeGeometry(r, len, 10, 1, true), plumeMat(color)); c.geometry.translate(0, -len / 2, 0); c.rotation.x = Math.PI; return c; }; // tip at the mount, opening along +Y
+  const SIZE = { main: [10, 1.4, 0x7fb6ff], retro: [5, 0.55, 0xffb36b], rcs: [3, 0.28, 0xe8f2ff] };
+  for (const o of mounts) {
+    const kind = o.userData.kind; if (!SIZE[kind]) continue;
+    const holder = new THREE.Group(); o.add(holder); const c = cone(...SIZE[kind]); holder.add(c);
+    // body-frame exhaust direction and position (the model sits at the group origin, unrotated)
+    const pos = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld), ex = new THREE.Vector3(0, 1, 0).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion())).normalize();
+    const f = ex.clone().negate(), torque = new THREE.Vector3().crossVectors(pos, f); // push and turning moment this jet gives
+    pl.jets.push({ kind, mesh: c, f, torque: torque.lengthSq() > 1e-6 ? torque.normalize() : null });
+  }
+  const main = mounts.find((o) => o.userData.kind === 'main');
+  // kick: the same big cone + glow as before
+  const kc = cone(34, 4.2, 0xffc27a); kc.rotation.set(0, 0, 0); kc.geometry.translate(0, 0, 0); pl.kick = kc; kc.visible = false; g.add(kc);
+  pl.kickGlow = new THREE.Mesh(new THREE.SphereGeometry(2.2, 12, 8), plumeMat(0xfff0d0)); pl.kickGlow.material.opacity = 0.55; pl.kickGlow.visible = false; g.add(pl.kickGlow);
+  g.userData.plumes = pl;
+  const light = new THREE.PointLight(0x7fb6ff, 0, 40); light.position.copy(main ? new THREE.Vector3().setFromMatrixPosition(main.matrixWorld) : new THREE.Vector3(0, 0, 9)); light.position.z += 1; g.add(light); g.userData.engineLight = light;
+  const kl = new THREE.PointLight(0xffb060, 0, 160); g.add(kl); g.userData.kickLight = kl;
+  return g;
+}
 function plumeMat(color) { return new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }); }
 function makeShipMesh(bodyColor, opts = {}) {
   if (opts.look === 'bomber') return makeBomberMesh(bodyColor, opts);
+  if (FIGHTER_MODEL && opts.look !== 'fighterOld') return makeFighterModel(bodyColor, opts);
   const g = new THREE.Group();
   const mat = opts.ghost
     ? new THREE.MeshBasicMaterial({ color: opts.ghostColor, transparent: true, opacity: opts.ghostAlpha, depthWrite: false })
@@ -187,6 +228,16 @@ function setPlumes(mesh, ctl, flicker, st = null) {
   }
   const f = 0.85 + 0.15 * flicker;
   const sc = (m, x) => { m.visible = x > 0.02; m.scale.set(0.4 + 0.6 * x, x * f, 0.4 + 0.6 * x); };
+  if (pl.jets) { // the model's mount points: main / retro by throttle; RCS by the push (and turn) they'd give
+    const t = new THREE.Vector3(ctl.strafe, ctl.vert, 0), w = new THREE.Vector3(ctl.pitch, -ctl.yaw, -ctl.roll); // body frame, as sim.js step
+    const wl = Math.min(1, w.length()); if (wl > 1e-6) w.normalize();
+    for (const j of pl.jets) {
+      const x = j.kind === 'main' ? ctl.main : j.kind === 'retro' ? ctl.retro
+        : Math.min(1, Math.max(0, j.f.dot(t)) + (j.torque && wl > 1e-6 ? RCS_TORQUE_LOOK * wl * Math.max(0, j.torque.dot(w)) : 0));
+      sc(j.mesh, x);
+    }
+    mesh.userData.engineLight.intensity = ctl.main * 60 * f; return;
+  }
   sc(pl.main, ctl.main); pl.retro.forEach((m) => sc(m, ctl.retro));
   pl.sx.forEach((m) => sc(m, Math.max(0, ctl.strafe))); pl.sxn.forEach((m) => sc(m, Math.max(0, -ctl.strafe)));
   pl.vy.forEach((m) => sc(m, Math.max(0, ctl.vert))); pl.vyn.forEach((m) => sc(m, Math.max(0, -ctl.vert)));
@@ -195,7 +246,7 @@ function setPlumes(mesh, ctl, flicker, st = null) {
 // Bomber: the fighter shape at 2.3x, plus a dome + barrel per turret mount (barrels aimed every frame from st.ta).
 function makeBomberMesh(bodyColor, opts) {
   const g = new THREE.Group();
-  const inner = makeShipMesh(bodyColor, { ...opts, look: 'fighter' }); inner.scale.setScalar(2.3); g.add(inner);
+  const inner = makeShipMesh(bodyColor, { ...opts, look: 'fighterOld' }); inner.scale.setScalar(2.3); g.add(inner); // the bomber keeps the old shape
   g.userData.plumes = inner.userData.plumes; g.userData.engineLight = inner.userData.engineLight;
   if (g.userData.engineLight) g.userData.engineLight.distance = 120;
   const def = opts.def; g.userData.turrets = [];

@@ -15,14 +15,14 @@ export const SHIPS = {
     hitRadius: 12,     // hit sphere, m (a little generous)
     look: 'fighter',
     mounts: [
-      { weapon: 'gun', type: 'fixed', at: [0, 0, -8] }, // nose gun, fires along the nose
+      { weapon: 'gun', type: 'fixed', at: [0, 0, -11] }, // nose gun, fires along the nose; at the model's Gun_Muzzle (models/fighter_v1.glb, 2026-12-01; was -8)
     ],
   },
   // The fighter with a shotgun on the nose instead of the gun (user: try it on the lead fighter).
   fighterShotgun: {
     extends: 'fighter',
     name: 'Fighter (shotgun)',
-    mounts: [{ weapon: 'shotgun', type: 'fixed', at: [0, 0, -8] }],
+    mounts: [{ weapon: 'shotgun', type: 'fixed', at: [0, 0, -11] }], // Gun_Muzzle, as the gun
   },
   // Bomber: slow, tough, sluggish, defends itself with three flak turrets. Flies a set course (role 'bomber').
   // Turrets START from Scramble's three bomber turret definitions (fire thresholds, slow-while-firing ratios),
